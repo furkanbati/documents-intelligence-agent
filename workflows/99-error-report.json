@@ -1,0 +1,123 @@
+{
+  "id": "ErrorReport00099",
+  "name": "99 Error report",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Error occurred",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ],
+      "id": "error-occurred"
+    },
+    {
+      "parameters": {
+        "jsCode": "const T = __MESSAGES__;\nconst t = (key, values = {}) => (T[key] ?? key).replace(/\\{(\\w+)\\}/g, (_, name) => values[name] ?? '');\nconst money = v => `${Number(v).toLocaleString(T.locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL`;\nconst e = $json.execution || {};\nconst message = e.error?.message || t('error_unknown');\nconst node = e.lastNodeExecuted || e.error?.node?.name || '';\nconst workflow = $json.workflow?.name || '';\nreturn {\n  json: {\n    workflow, node, message, url: e.url || null,\n    text: `${t('error_failed', { workflow })}\\nNode: ${node}\\n${message}${e.url ? `\\n${e.url}` : ''}`,\n    chat_id: '__TELEGRAM_CHAT_ID__',  // setup.ps1 fills it from .env\n  },\n};\n",
+        "mode": "runOnceForEachItem"
+      },
+      "name": "Error summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "id": "error-summary"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO invoicing.errors (workflow, node, message, execution_url)\nVALUES ($1, $2, $3, $4) RETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [$json.workflow, $json.node, $json.message, $json.url] }}"
+        }
+      },
+      "name": "Save error",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        440,
+        300
+      ],
+      "id": "save-error",
+      "credentials": {
+        "postgres": {
+          "id": "pgInvoices000001",
+          "name": "Postgres (invoices)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Error summary').item.json.chat_id }}",
+        "text": "={{ $('Error summary').item.json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "name": "Report to Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        300
+      ],
+      "id": "report-to-telegram",
+      "credentials": {
+        "telegramApi": {
+          "id": "telegramBot00001",
+          "name": "Telegram bot"
+        }
+      },
+      "disabled": true,
+      "notes": "setup.ps1 enables it when TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are in .env."
+    }
+  ],
+  "connections": {
+    "Error occurred": {
+      "main": [
+        [
+          {
+            "node": "Error summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error summary": {
+      "main": [
+        [
+          {
+            "node": "Save error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save error": {
+      "main": [
+        [
+          {
+            "node": "Report to Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Istanbul",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true
+  },
+  "pinData": {},
+  "tags": []
+}

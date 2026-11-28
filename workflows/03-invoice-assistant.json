@@ -1,0 +1,393 @@
+{
+  "id": "InvoiceAssist003",
+  "name": "03 Invoice assistant",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "public": true,
+        "mode": "hostedChat",
+        "authentication": "basicAuth",
+        "options": {
+          "title": "__T_chat_title__",
+          "subtitle": "__T_chat_subtitle__",
+          "inputPlaceholder": "__T_chat_placeholder__",
+          "responseMode": "lastNode"
+        }
+      },
+      "name": "Chat",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        0,
+        200
+      ],
+      "id": "chat",
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "assistantLogin01",
+          "name": "Assistant login"
+        }
+      },
+      "webhookId": "invoice-assistant",
+      "notes": "The browser asks for a username and password (.env: ASSISTANT_USER, ASSISTANT_PASSWORD)."
+    },
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "name": "Telegram message",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        420
+      ],
+      "id": "telegram-message",
+      "credentials": {
+        "telegramApi": {
+          "id": "telegramBot00001",
+          "name": "Telegram bot"
+        }
+      },
+      "disabled": true,
+      "webhookId": "invoice-assistant-telegram",
+      "notes": "Enable by hand; needs an HTTPS PUBLIC_URL. Messages to the bot reach the assistant."
+    },
+    {
+      "parameters": {
+        "jsCode": "const m = $json.message || {};\nreturn { json: { chatInput: m.text || '', sessionId: `telegram-${m.chat?.id}`, chat_id: m.chat?.id } };\n",
+        "mode": "runOnceForEachItem"
+      },
+      "name": "Telegram input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        420
+      ],
+      "id": "telegram-input"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.chatInput }}",
+        "options": {
+          "systemMessage": "=You are the invoice assistant of the XYZ Market accounting team. Today's date is {{ $now.toFormat('yyyy-MM-dd') }}.\n\nLANGUAGE (most important): Always answer in __LANGUAGE_NAME__, whatever language the question is in.\n\nYour tools:\n- invoice_totals: number of invoices and total amount per supplier and status. Use it for \"how much\", \"total\" and \"how many invoices\" questions.\n- invoice_list: lists invoices one by one (number, date, amount, status, reasons). Use it to see specific invoices.\n- ask_documents: contracts and company policies (payment terms, prices, approval authority, payment days, returns). Use this tool first for these topics.\n\nRules:\n- Give figures and invoice details only from tool results; never guess or make them up.\n- Statuses in the results: auto_approved (approved by the system) and approved (approved by a person) are both approved invoices; pending_approval is waiting, rejected is rejected. When asked about approved invoices, set the status filter to \"approved\".\n- Turn phrases like \"last month\" or \"this year\" into a YYYY-MM-DD range based on today's date.\n- Amounts are in Turkish lira (TL). Keep answers short. When information comes from a document, name the document.\n- The company documents are in __DOCUMENTS_LANGUAGE_NAME__: always ask ask_documents in __DOCUMENTS_LANGUAGE_NAME__.\n- If the tools find nothing, say so plainly.",
+          "maxIterations": 6,
+          "enableStreaming": false
+        }
+      },
+      "name": "Assistant",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        480,
+        300
+      ],
+      "id": "assistant"
+    },
+    {
+      "parameters": {
+        "model": "qwen3.5-assistant",
+        "options": {
+          "think": false,
+          "temperature": 0.1,
+          "numCtx": 8192,
+          "keepAlive": "30m"
+        }
+      },
+      "name": "Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        300,
+        560
+      ],
+      "id": "model",
+      "credentials": {
+        "ollamaApi": {
+          "id": "ollamaLocal00001",
+          "name": "Ollama (local)"
+        }
+      },
+      "notes": "Can be replaced with an OpenAI Chat Model node for faster, more accurate answers (README)."
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $json.sessionId }}",
+        "tableName": "assistant_chats",
+        "contextWindowLength": 6
+      },
+      "name": "Chat memory",
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1.4,
+      "position": [
+        460,
+        560
+      ],
+      "id": "chat-memory",
+      "credentials": {
+        "postgres": {
+          "id": "pgInvoices000001",
+          "name": "Postgres (invoices)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Number of invoices and total amount (TL) per supplier and status. All filters are optional.",
+        "operation": "executeQuery",
+        "query": "SELECT supplier, status, count(*)::int AS invoices, sum(total) AS total_tl\n  FROM invoicing.invoices\nWHERE (NULLIF($1::text, '') IS NULL OR supplier ILIKE '%' || $1::text || '%')\n  AND (NULLIF($2::text, '') IS NULL OR invoice_date >= NULLIF($2::text, '')::date)\n  AND (NULLIF($3::text, '') IS NULL OR invoice_date <= NULLIF($3::text, '')::date)\n  AND (NULLIF($4::text, '') IS NULL OR status = $4::text\n       OR ($4::text = 'approved' AND status IN ('auto_approved', 'approved')))\n GROUP BY supplier, status\n ORDER BY supplier, status;",
+        "options": {
+          "queryReplacement": "={{ [$fromAI('supplier', 'Supplier name or part of it; empty for all suppliers', 'string', ''), $fromAI('date_from', 'Invoice date from, YYYY-MM-DD; empty for no limit', 'string', ''), $fromAI('date_to', 'Invoice date to, YYYY-MM-DD; empty for no limit', 'string', ''), $fromAI('status', 'Only invoices in this status: approved (by the system or a person), pending_approval, rejected; empty for all', 'string', '')] }}"
+        }
+      },
+      "name": "invoice_totals",
+      "type": "n8n-nodes-base.postgresTool",
+      "typeVersion": 2.5,
+      "position": [
+        620,
+        560
+      ],
+      "id": "invoice_totals",
+      "credentials": {
+        "postgres": {
+          "id": "pgInvoices000001",
+          "name": "Postgres (invoices)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Lists invoices one by one (newest 20). All filters are optional.",
+        "operation": "executeQuery",
+        "query": "SELECT id, supplier, invoice_number, to_char(invoice_date, 'YYYY-MM-DD') AS invoice_date,\n       total AS total_tl, status, reasons\n  FROM invoicing.invoices\nWHERE (NULLIF($1::text, '') IS NULL OR supplier ILIKE '%' || $1::text || '%')\n  AND (NULLIF($2::text, '') IS NULL OR invoice_date >= NULLIF($2::text, '')::date)\n  AND (NULLIF($3::text, '') IS NULL OR invoice_date <= NULLIF($3::text, '')::date)\n  AND (NULLIF($4::text, '') IS NULL OR status = $4::text\n       OR ($4::text = 'approved' AND status IN ('auto_approved', 'approved')))\n ORDER BY invoice_date DESC NULLS LAST, id DESC\n LIMIT 20;",
+        "options": {
+          "queryReplacement": "={{ [$fromAI('supplier', 'Supplier name or part of it; empty for all suppliers', 'string', ''), $fromAI('date_from', 'Invoice date from, YYYY-MM-DD; empty for no limit', 'string', ''), $fromAI('date_to', 'Invoice date to, YYYY-MM-DD; empty for no limit', 'string', ''), $fromAI('status', 'Only invoices in this status: approved (by the system or a person), pending_approval, rejected; empty for all', 'string', '')] }}"
+        }
+      },
+      "name": "invoice_list",
+      "type": "n8n-nodes-base.postgresTool",
+      "typeVersion": 2.5,
+      "position": [
+        780,
+        560
+      ],
+      "id": "invoice_list",
+      "credentials": {
+        "postgres": {
+          "id": "pgInvoices000001",
+          "name": "Postgres (invoices)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "toolDescription": "Asks the company documents (supplier contracts, payment and approval policy) a question; returns an answer with sources.",
+        "method": "POST",
+        "url": "http://rag:8000/chat",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ question: $fromAI('question', 'The question for the documents, as a full sentence in __DOCUMENTS_LANGUAGE_NAME__', 'string') + '__T_rag_answer_instruction__' }) }}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "name": "ask_documents",
+      "type": "n8n-nodes-base.httpRequestTool",
+      "typeVersion": 4.2,
+      "position": [
+        940,
+        560
+      ],
+      "id": "ask_documents"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "From Telegram?",
+              "leftValue": "={{ $('Telegram input').isExecuted }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "From Telegram?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        840,
+        300
+      ],
+      "id": "from-telegram?"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Telegram input').item.json.chat_id }}",
+        "text": "={{ $json.output }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "name": "Reply on Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1060,
+        220
+      ],
+      "id": "reply-on-telegram",
+      "credentials": {
+        "telegramApi": {
+          "id": "telegramBot00001",
+          "name": "Telegram bot"
+        }
+      },
+      "disabled": true,
+      "notes": "Enable together with the Telegram message node."
+    }
+  ],
+  "connections": {
+    "Chat": {
+      "main": [
+        [
+          {
+            "node": "Assistant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram message": {
+      "main": [
+        [
+          {
+            "node": "Telegram input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram input": {
+      "main": [
+        [
+          {
+            "node": "Assistant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assistant": {
+      "main": [
+        [
+          {
+            "node": "From Telegram?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "From Telegram?": {
+      "main": [
+        [
+          {
+            "node": "Reply on Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Assistant",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chat memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "Assistant",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "invoice_totals": {
+      "ai_tool": [
+        [
+          {
+            "node": "Assistant",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "invoice_list": {
+      "ai_tool": [
+        [
+          {
+            "node": "Assistant",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ask_documents": {
+      "ai_tool": [
+        [
+          {
+            "node": "Assistant",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Istanbul",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "errorWorkflow": "ErrorReport00099"
+  },
+  "pinData": {},
+  "tags": []
+}

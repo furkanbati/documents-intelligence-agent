@@ -1,22 +1,23 @@
-# Belge otomasyonu: n8n akışları yönetir, iş mantığı mevcut servislerde kalır.
+# Document automation: n8n runs the flows; the logic stays in the existing services.
 #
-#   n8n        http://localhost:5678   akışlar, tetikleyiciler, onaylar
-#   postgres   n8n'in kendi verisi + "fatura" şemasındaki belge kayıtları
-#   extractor  ../scanned-doc-extractor (fiş/fatura alan çıkarımı)
-#   ollama     extractor'ın gizli (yerel) modu için model sunucusu
+#   n8n        http://localhost:5678   flows, triggers, approvals
+#   postgres   n8n's own data + invoice records in the "invoicing" schema
+#   extractor  ../scanned-doc-extractor (reads fields from invoices and receipts)
+#   rag        ../enterprise-rag-assistant (answers from company documents)
+#   ollama     local models for the assistant, RAG and the extractor's private mode
 #
-# Kurulum: README.md, "Setup".
+# Setup: README.md, "Setup".
 
 services:
   postgres:
     image: postgres:17-alpine
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-otomasyon}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env içinde POSTGRES_PASSWORD gerekli}
-      POSTGRES_DB: ${POSTGRES_DB:-otomasyon}
+      POSTGRES_USER: ${POSTGRES_USER:-automation}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-automation}
     volumes:
       - postgres:/var/lib/postgresql/data
-      # Yalnızca veritabanı ilk oluşturulurken çalışır.
+      # Runs only when the database is first created.
       - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
@@ -32,19 +33,19 @@ services:
     environment:
       DB_TYPE: postgresdb
       DB_POSTGRESDB_HOST: postgres
-      DB_POSTGRESDB_DATABASE: ${POSTGRES_DB:-otomasyon}
-      DB_POSTGRESDB_USER: ${POSTGRES_USER:-otomasyon}
+      DB_POSTGRESDB_DATABASE: ${POSTGRES_DB:-automation}
+      DB_POSTGRESDB_USER: ${POSTGRES_USER:-automation}
       DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
-      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?.env içinde N8N_ENCRYPTION_KEY gerekli}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?N8N_ENCRYPTION_KEY is required in .env}
       GENERIC_TIMEZONE: ${TIMEZONE:-Europe/Istanbul}
       TZ: ${TIMEZONE:-Europe/Istanbul}
-      # Onay linkleri ve webhook adresleri bu adresle üretilir. Telegram'dan
-      # telefonla onay için burası dışarıdan erişilebilir olmalı (README).
+      # Approval links and webhook URLs are built from this address. To approve
+      # from a phone, it must be reachable from the internet (README).
       WEBHOOK_URL: ${PUBLIC_URL:-http://localhost:5678}/
       N8N_SECURE_COOKIE: ${N8N_SECURE_COOKIE:-false}
       N8N_DIAGNOSTICS_ENABLED: "false"
       N8N_RUNNERS_ENABLED: "true"
-      # Bekleyen onayları ve hataları görmek için yürütmeler saklanır.
+      # Executions are kept so pending approvals and errors can be inspected.
       EXECUTIONS_DATA_PRUNE: "true"
       EXECUTIONS_DATA_MAX_AGE: "720"
     volumes:
@@ -52,6 +53,7 @@ services:
       - ./workflows:/import/workflows:ro
       - ./credentials:/import/credentials:ro
       - ./scripts:/import/scripts:ro
+      - ./i18n:/import/i18n:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -67,26 +69,26 @@ services:
       TEMPLATES_DIR: /data/templates
     volumes:
       - templates:/data/templates
-    # Yalnızca n8n erişir; denemek için: docker compose exec extractor ...
+    # Only n8n reaches it; to try it: docker compose exec extractor ...
     expose:
       - "8000"
     restart: unless-stopped
 
-  # ../enterprise-rag-assistant: sözleşme, politika gibi belgelerden kaynaklı
-  # cevap. Asistan workflow'u "dokuman_sor" aracıyla buraya sorar.
+  # Answers from documents such as contracts and policies, with sources.
+  # The assistant workflow asks it through its "ask_documents" tool.
   rag:
     build: ../enterprise-rag-assistant
     command: ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       LLM_PROVIDER: ${RAG_LLM_PROVIDER:-ollama}
       EMBED_PROVIDER: ${RAG_EMBED_PROVIDER:-ollama}
-      # Asistanla aynı model: CPU'da tek model bellekte kalır. Takma adı
-      # kurulum.ps1 oluşturur (qwen3.5:4b + makineye uygun thread sayısı).
-      CHAT_MODEL: ${ASISTAN_MODEL:-qwen3.5-asistan}
-      CHAT_MODEL_TR: ${ASISTAN_MODEL:-qwen3.5-asistan}
+      # The same model as the assistant, so only one model stays in memory on a
+      # CPU. setup.ps1 creates the alias (qwen3.5:4b + a thread count for this machine).
+      CHAT_MODEL: ${ASSISTANT_MODEL:-qwen3.5-assistant}
+      CHAT_MODEL_TR: ${ASSISTANT_MODEL:-qwen3.5-assistant}
       OLLAMA_THINK: "false"
-      # PDF tablolarını hücreleriyle okur (Docling TableFormer, ~360 MB, ilk
-      # kullanımda iner). Markdown, Word ve HTML tabloları her durumda okunur.
+      # Reads the cells of PDF tables (Docling TableFormer, ~360 MB, downloaded on
+      # first use). Markdown, Word and HTML tables are read either way.
       TABLE_STRUCTURE: ${RAG_TABLE_STRUCTURE:-false}
       OLLAMA_HOST: ${OLLAMA_HOST:-http://ollama:11434}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -102,7 +104,7 @@ services:
 
   ollama:
     image: ollama/ollama
-    # Thread sayısı modelde ayarlı (kurulum.ps1, qwen3.5-asistan); README "Speed".
+    # The thread count is set on the models (setup.ps1, qwen3.5-assistant); README "Speed".
     volumes:
       - ollama:/root/.ollama
     restart: unless-stopped

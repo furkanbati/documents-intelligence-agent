@@ -3,8 +3,9 @@
 An **n8n** automation for accounts payable. Invoices arriving by email or
 webhook are read, checked, and either approved automatically or sent to a
 person for approval on Telegram. An AI assistant answers questions about the
-invoices and the company's contracts and policies, in English or Turkish.
-Everything runs in Docker and can run fully on-premises with local models.
+invoices and the company's contracts and policies. Everything people read
+is in **English or Turkish**, set with one setting. Everything runs in Docker
+and can run fully on-premises with local models.
 
 The reading and searching stay in two existing services; n8n connects them:
 
@@ -16,45 +17,38 @@ The reading and searching stay in two existing services; n8n connects them:
 | **Postgres** | Invoice records, the supplier list, errors, chat memory (and n8n's own data) |
 | **Ollama** | Local models: the assistant, RAG, and the extractor's private mode |
 
-The product itself is Turkish (Turkish invoices, e-Fatura, Turkish messages),
-so some names below are Turkish: they are the actual node, table and status
-names you will see in n8n and the database.
-
 ## Flow
 
 ```
-Webhook /fatura ─┐
-Gmail attachment ┤ (workflow 02, once a credential is added)
-                 ▼
-          Hazırla ──► Alanları çıkar (extractor) ──► Kontrol et
-          (prepare)   (extract fields)               (check)
+Webhook /invoice ─┐
+Gmail attachment ─┤ (workflow 02, once a credential is added)
+                  ▼
+           Prepare ──► Extract fields (extractor) ──► Check
                                                         │  missing fields, VAT arithmetic,
                                                         │  amount limit, extractor's own gate
                                                         ▼
-            Tedarikçi ve mükerrer (Postgres) ──► Karar ver ──► Kayıt ekle ──► Yanıtla
-            (supplier and duplicate check)        (decide)     (save)         (respond)
+            Supplier and duplicates (Postgres) ──► Decide ──► Save record ──► Respond
                                                                                  │
-                         ┌──────────── approval needed? ─────────────────────────┘
-                         │ yes                                        │ no (otomatik_onay)
+                         ┌──────────── Needs approval? ──────────────────────────┘
+                         │ yes                                        │ no (auto_approved)
                          ▼                                            ▼
-        Approval message ─► Telegram ─► Wait for decision (link)   Sheets row ─► Google Sheets
-                                                │
+        Approval message ─► Send to Telegram ─► Wait for decision   Sheets row ─► Google Sheets
+                                                       │
                       Save decision ─► Decision page ─► if approved ─► Sheets row
 ```
 
 An invoice is **approved automatically** only if every check passes: all
 fields were read, subtotal + VAT = total, the total is under the limit, the
-supplier is in the `fatura.tedarikciler` (suppliers) table, and no earlier
-invoice has the same tax number and invoice number. If any check fails, the
-record gets the status `onay_bekliyor` (waiting for approval) and the approver
-receives approve/reject links together with the reasons. The links are signed
-by n8n and valid for 7 days.
+supplier is in the `invoicing.suppliers` table, and no earlier invoice has the
+same tax ID and invoice number. If any check fails, the record gets the status
+`pending_approval` and the approver receives approve/reject links together
+with the reasons. The links are signed by n8n and valid for 7 days.
 
-Invoice statuses: `otomatik_onay` (approved by the system), `onay_bekliyor`
-(waiting), `onaylandi` (approved by a person), `reddedildi` (rejected).
+Invoice statuses: `auto_approved` (approved by the system), `pending_approval`
+(waiting), `approved` (approved by a person), `rejected`.
 
-Every error goes to the `99 Hata bildirimi` (error report) workflow, is written
-to the `fatura.hatalar` table and, once enabled, reported on Telegram.
+Every error goes to the `99 Error report` workflow, is written to the
+`invoicing.errors` table and, once enabled, reported on Telegram.
 
 ## Setup
 
@@ -78,107 +72,133 @@ cd documents-intelligence-agent
 ```
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\kurulum.ps1
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
 ```
 
 The first run builds the images and downloads the models (the assistant model
 is about 3 GB), so it can take well over a few minutes.
 
-The setup script (`kurulum.ps1`):
+The setup script:
 
 1. Creates `.env` if it is missing, and generates any empty secret (database
    password, encryption key, invoice API key, assistant password). It never
    changes values that are already set.
 2. Starts the services with `docker compose up -d --build`.
-3. Imports the credentials and the `workflows/` folder into n8n.
+3. Imports the credentials and the workflows into n8n, filled in for this
+   installation: language, Telegram chat, Google Sheet, connected accounts.
 4. Publishes the invoice, assistant and error workflows.
 5. Prepares the models and loads the sample documents into RAG.
 
 Then open http://localhost:5678 and create the n8n admin account. Running the
 script again is safe; it reloads the workflows from the files.
 
+## Languages
+
+`LANGUAGE` in `.env` (`en` or `tr`, default `en`) sets the language of
+everything a person reads:
+
+- the approval messages on Telegram and the reasons an invoice needs approval
+- the decision page behind the approve/reject links
+- the error messages
+- the Google Sheets tab name and column headers
+- the assistant chat page and the assistant's answers
+- number formatting (`18,840.00 TL` or `18.840,00 TL`)
+
+The texts are in [`i18n/messages.json`](i18n/messages.json); another language
+is another block with the same keys. After changing `LANGUAGE`, run
+`setup.ps1` again. Code, workflow and node names, the database and the
+statuses are always English.
+
+`DOCUMENTS_LANGUAGE` (default `tr`) is the language of the company documents.
+The assistant searches them in that language, which gives the best matches,
+and the document service answers in `LANGUAGE`.
+
+The assistant always answers in `LANGUAGE`, whatever language the question is
+in. Deciding per question was tried first, but the small local model was not
+reliable at it: it repeated Turkish document answers to English questions.
+
 ## Access and security
 
 | Entry point | Protection |
 |---|---|
-| Invoice webhook (`/webhook/fatura`) | `X-API-Key` header required (`.env`: `FATURA_API_KEY`); otherwise 403 |
-| Assistant chat page | Browser asks for username and password (`ASISTAN_KULLANICI`, default `muhasebe`; `ASISTAN_SIFRE`) |
+| Invoice webhook (`/webhook/invoice`) | `X-API-Key` header required (`.env`: `INVOICE_API_KEY`); otherwise 403 |
+| Assistant chat page | Browser asks for username and password (`ASSISTANT_USER`, default `accounting`; `ASSISTANT_PASSWORD`) |
 | Approve/reject links | Signed by n8n, valid for 7 days, single use |
 | n8n editor | n8n's own admin account |
 
 Every system that sends invoices (the Gmail workflow, an ERP, a form) uses the
 same key. To change the key or the password, edit the value in `.env` and run
-`kurulum.ps1` again.
+`setup.ps1` again.
 
 The ports are only open on this machine (`127.0.0.1`). On a server, put a
 reverse proxy with HTTPS (for example Caddy) in front; these protections are
 not enough without an encrypted connection.
 
 > **Note for Turkish Windows:** PowerShell's `-match` operator is
-> case-insensitive and follows the system culture, where `I` pairs with `ı`,
-> so it fails to match names like `FATURA_API_KEY`. `kurulum.ps1` uses
-> `-cmatch` for this reason; keep that in mind when editing it.
+> case-insensitive and follows the system culture, where `I` pairs with the
+> dotless `ı`, so it fails to match names like `INVOICE_API_KEY`. `setup.ps1`
+> uses `-cmatch` for this reason; keep that in mind when editing it.
 
 ## Try it
 
-The `ornekler/` (samples) folder has two made-up e-Fatura invoices from the
-same supplier with different invoice numbers.
+The `samples/` folder has two made-up Turkish e-Fatura invoices from the same
+supplier with different invoice numbers.
 
 First read the API key from `.env` (it stays in this PowerShell window):
 
 ```powershell
-$key = ((Select-String -Path .env -Pattern '^FATURA_API_KEY=' -CaseSensitive).Line -split '=', 2)[1]
+$key = ((Select-String -Path .env -Pattern '^INVOICE_API_KEY=' -CaseSensitive).Line -split '=', 2)[1]
 ```
 
 ```powershell
-curl.exe -H "X-API-Key: $key" -F file=@ornekler/efatura-153.xml http://localhost:5678/webhook/fatura
+curl.exe -H "X-API-Key: $key" -F file=@samples/efatura-153.xml http://localhost:5678/webhook/invoice
 ```
 
-The supplier isn't registered yet, so the response says `onay_bekliyor` and
-contains `linkler.onayla` (approve) and `linkler.reddet` (reject) URLs. Open
-one in a browser. Then register the supplier and send the other invoice; this
-time it comes back `otomatik_onay`:
+The supplier isn't registered yet, so the response says `pending_approval` and
+contains `links.approve` and `links.reject` URLs. Open one in a browser. Then
+register the supplier and send the other invoice; this time it comes back
+`auto_approved`:
 
 ```powershell
-docker compose exec postgres psql -U otomasyon -d otomasyon -c "insert into fatura.tedarikciler values ('1234567890', 'ABC Gıda Sanayi ve Ticaret A.Ş.')"
+docker compose exec postgres psql -U automation -d automation -c "insert into invoicing.suppliers values ('1234567890', 'ABC Gıda Sanayi ve Ticaret A.Ş.')"
 ```
 
 ```powershell
-curl.exe -H "X-API-Key: $key" -F file=@ornekler/efatura-154.xml http://localhost:5678/webhook/fatura
+curl.exe -H "X-API-Key: $key" -F file=@samples/efatura-154.xml http://localhost:5678/webhook/invoice
 ```
 
 To see the records:
 
 ```powershell
-docker compose exec postgres psql -U otomasyon -d otomasyon -c "select id, durum, firma, fatura_no, toplam, nedenler from fatura.belgeler order by id"
+docker compose exec postgres psql -U automation -d automation -c "select id, status, supplier, invoice_number, total, reasons from invoicing.invoices order by id"
 ```
 
-PDFs and images go to the same URL. The reading mode is the `profil` setting
-in the *Hazırla* node: `accurate` (OpenAI; needs `OPENAI_API_KEY` in `.env`),
+PDFs and images go to the same URL. The reading mode is the `profile` setting
+in the *Prepare* node: `accurate` (OpenAI; needs `OPENAI_API_KEY` in `.env`),
 `private` (local model), or empty (the extractor chooses).
 
 ## The assistant (workflow 03)
 
 Questions and answers about the invoices and the company's documents. Chat
-page: http://localhost:5678/webhook/fatura-asistani/chat (the username and
+page: http://localhost:5678/webhook/invoice-assistant/chat (the username and
 password are in `.env`; once Telegram is connected, the bot reaches the same
-assistant). It answers in the language of the question.
+assistant).
 
 The assistant is an n8n **AI Agent** node with three tools:
 
 | Tool | What it does |
 |---|---|
-| `fatura_toplami` | Number of invoices and total amount per supplier and status |
-| `fatura_listesi` | Lists invoices one by one (number, date, amount, status, reason) |
-| `dokuman_sor` | Sends the question to the RAG service: contracts, payment and approval policy |
+| `invoice_totals` | Number of invoices and total amount per supplier and status |
+| `invoice_list` | Lists invoices one by one (number, date, amount, status, reasons) |
+| `ask_documents` | Sends the question to the RAG service: contracts, payment and approval policy |
 
 The database tools run **fixed, parameterised SQL**. The model only fills in
 the supplier, date range and status filters. It cannot write SQL, change data,
 or run a query of its own. The conversation is kept in Postgres
-(`asistan_sohbetleri`), so follow-up questions ("who has to approve that
-one?") know the previous answer.
+(`assistant_chats`), so follow-up questions ("who has to approve that one?")
+know the previous answer.
 
-Example questions (tested; 11–70 seconds on a laptop CPU):
+Example questions (tested; 15–80 seconds on a laptop CPU):
 
 - "How much did we approve for ABC Gıda in November?"
 - "Which invoices are still waiting for approval, and why?"
@@ -187,9 +207,10 @@ Example questions (tested; 11–70 seconds on a laptop CPU):
 - "What is the unit price of sunflower oil in the ABC Gıda contract?" (from a table: 1,900 TL)
 - "Who has to approve a 5,353 TL invoice?" (from the approval-authority table in the policy)
 
-Company documents are loaded once during setup from `ornekler/belgeler/`. To
-add a client's documents, put the files in that folder and run `kurulum.ps1`
-again (PDF, Word, HTML, Markdown, plain text).
+Company documents are loaded once during setup from `samples/documents/` (the
+samples are Turkish). To add a client's documents, put the files in that folder
+and run `setup.ps1` again (PDF, Word, HTML, Markdown, plain text), and set
+`DOCUMENTS_LANGUAGE` to their language.
 
 **Tables:** Markdown, Word and HTML tables are searchable. For PDF tables, set
 `RAG_TABLE_STRUCTURE=true` in `.env` (Docling's TableFormer; downloads about
@@ -203,7 +224,7 @@ thread per core. On CPUs that mix performance and efficiency cores (here an
 Intel Core Ultra 5 225H), generation dropped to **0.35 tokens/s** and one
 answer took 7 minutes. With 8 threads it ran at **16 tokens/s** and the same
 answer took 18 seconds. Setup therefore creates a thread-tuned model alias,
-`qwen3.5-asistan`, used by both the assistant and RAG, and applies the same
+`qwen3.5-assistant`, used by both the assistant and RAG, and applies the same
 setting to the extractor's vision model. On another machine, try different
 values of `OLLAMA_NUM_THREAD` in `.env` (usually between the number of
 performance cores and the total number of cores) and run setup again.
@@ -222,20 +243,22 @@ with the local models.
 
 ## Per-client settings
 
-At the top of the *Hazırla* node in `01 Fatura işleme` (invoice processing):
+In `.env`: `LANGUAGE`, `DOCUMENTS_LANGUAGE` (see [Languages](#languages)).
 
-- `oto_onay_limiti`: invoices above this amount always need approval
-- `telegram_chat_id`: the chat that receives approval messages; setup fills it
+At the top of the *Prepare* node in `01 Invoice processing`:
+
+- `auto_approve_limit`: invoices above this amount always need approval
+- `telegram_chat_id`: the chat that receives approval requests; setup fills it
   from `TELEGRAM_CHAT_ID` in `.env`
-- `profil`, `belge_turu`: passed to the extractor (reading mode, document type)
+- `profile`, `doc_type`: passed to the extractor (reading mode, document type)
 
 ## Connecting Telegram, Gmail and Google Sheets
 
 These nodes ship disabled; while disabled, the flow skips them and carries on.
-`kurulum.ps1` enables each node as soon as everything it needs is in place
-(`scripts/render-workflows.js`), and prints `açık` (on) or `kapalı` (off) for
-each one. Because the settings live in `.env` and in n8n's credentials,
-running setup again does not break the connections.
+`setup.ps1` enables each node as soon as everything it needs is in place
+(`scripts/render-workflows.js`), and prints `on` or `off` for each one.
+Because the settings live in `.env` and in n8n's credentials, running setup
+again does not break the connections.
 
 | Integration | Needs |
 |---|---|
@@ -244,15 +267,16 @@ running setup again does not break the connections.
 | Receiving invoices from Gmail (workflow 02) | A *Gmail OAuth2* credential in n8n |
 
 The names of the Google credentials don't matter; setup finds them by type.
-Step-by-step instructions (Google Cloud OAuth client, sheet headers, bot and
-chat ID): [demo/DEMO.md](demo/DEMO.md), section 1.
+The sheet's tab name and header row depend on `LANGUAGE`. Step-by-step
+instructions (Google Cloud OAuth client, sheet headers, bot and chat ID):
+[demo/DEMO.md](demo/DEMO.md), section 1.
 
 The approval links use `PUBLIC_URL` (default `localhost`), so they open on the
 same computer, for example from Telegram Desktop. To open them on a phone, n8n
 must be reachable from the internet (put a Cloudflare Tunnel or ngrok address
-in `PUBLIC_URL`). Running the assistant over Telegram (the *Telegram mesajı*
-and *Telegram'a yanıt* nodes in `03`) also needs an HTTPS address; enable those
-two nodes by hand.
+in `PUBLIC_URL`). Running the assistant over Telegram (the *Telegram message*
+and *Reply on Telegram* nodes in `03`) also needs an HTTPS address; enable
+those two nodes by hand.
 
 ## Editing the workflows
 
@@ -262,7 +286,9 @@ The `workflows/*.json` files are generated by `scripts/build_workflows.py`:
 python scripts/build_workflows.py
 ```
 
-This keeps the code readable and under version control. If you change a
+This keeps the code readable and under version control. The generated files
+contain placeholders (`__MESSAGES__`, `__T_<key>__` and others) that setup
+fills in, so import them through `setup.ps1`, not by hand. If you change a
 workflow in the n8n editor and want to keep the change, export it from n8n
 into `workflows/` and stop using the script from then on. A workflow should
 not have two sources.
@@ -270,7 +296,7 @@ not have two sources.
 ## Demo
 
 The `demo/` folder has everything for the demo video: three realistic invoice
-PDFs (generated by `make_invoices.py`), `demo-hazirla.ps1`, which puts the
+PDFs (generated by `make_invoices.py`), `reset-demo.ps1`, which puts the
 system into the same clean state before every take, and the account setup and
 shot-by-shot script ([demo/DEMO.md](demo/DEMO.md)).
 
@@ -281,5 +307,5 @@ shot-by-shot script ([demo/DEMO.md](demo/DEMO.md)).
 ## Next steps
 
 - Processing invoice photos sent to the Telegram bot
-- Linux server deployment: `kurulum.sh`, HTTPS (Caddy), backups
+- Linux server deployment: `setup.sh`, HTTPS (Caddy), backups
 - Demo video

@@ -1,0 +1,120 @@
+{
+  "en": {
+    "language_name": "English",
+    "locale": "en-US",
+
+    "field_company": "Supplier",
+    "field_tax_id": "Tax ID",
+    "field_invoice_number": "Invoice number",
+    "field_date": "Date",
+    "field_subtotal": "Subtotal",
+    "field_tax": "VAT",
+    "field_total": "Total",
+    "note_not found": "could not be read",
+    "note_not a recognisable date": "is not a recognisable date",
+    "note_not an amount": "is not an amount",
+
+    "reason_field": "{field} {note}",
+    "reason_extractor": "Extractor check: {reason}",
+    "reason_amounts": "Amounts don't add up: {subtotal} + {vat} ≠ {total}",
+    "reason_limit": "Total {total} is over the auto-approval limit ({limit})",
+    "reason_unknown_supplier": "Supplier not registered (tax ID {tax_id})",
+    "reason_no_tax_id": "Tax ID could not be read, so the supplier could not be verified",
+    "reason_duplicate": "Possible duplicate: {count} earlier record(s) with the same tax ID and invoice number",
+
+    "approval_title": "🧾 Invoice #{id} needs approval",
+    "label_supplier": "Supplier",
+    "label_invoice_no": "Invoice no",
+    "label_date": "Date",
+    "label_total": "Total",
+    "approval_why": "Why it needs approval:",
+    "approval_approve": "✅ Approve",
+    "approval_reject": "❌ Reject",
+
+    "decision_page_title": "Invoice decision",
+    "decision_invoice": "Invoice",
+    "decision_approved": "approved ✅",
+    "decision_rejected": "rejected ❌",
+    "decision_recorded": "The decision has been recorded. You can close this page.",
+
+    "error_failed": "⚠️ {workflow} failed",
+    "error_unknown": "Unknown error",
+
+    "sheet_tab": "Invoices",
+    "col_record": "Record",
+    "col_invoice_date": "Invoice Date",
+    "col_supplier": "Supplier",
+    "col_tax_id": "Tax ID",
+    "col_invoice_no": "Invoice No",
+    "col_subtotal": "Subtotal",
+    "col_vat": "VAT",
+    "col_total": "Total",
+    "col_status": "Status",
+    "col_source": "Source",
+
+    "chat_title": "Invoice Assistant",
+    "chat_subtitle": "Invoices, contracts and payment policy",
+    "chat_placeholder": "Type your question...",
+
+    "rag_answer_instruction": " Answer in English."
+  },
+  "tr": {
+    "language_name": "Turkish",
+    "locale": "tr-TR",
+
+    "field_company": "Firma",
+    "field_tax_id": "Vergi no",
+    "field_invoice_number": "Fatura no",
+    "field_date": "Tarih",
+    "field_subtotal": "Ara toplam",
+    "field_tax": "KDV",
+    "field_total": "Toplam",
+    "note_not found": "okunamadı",
+    "note_not a recognisable date": "tarih olarak okunamadı",
+    "note_not an amount": "tutar olarak okunamadı",
+
+    "reason_field": "{field} {note}",
+    "reason_extractor": "Extractor kontrolü: {reason}",
+    "reason_amounts": "Tutarlar tutmuyor: {subtotal} + {vat} ≠ {total}",
+    "reason_limit": "Toplam {total}, otomatik onay limitini ({limit}) aşıyor",
+    "reason_unknown_supplier": "Tedarikçi kayıtlı değil (vergi no {tax_id})",
+    "reason_no_tax_id": "Vergi numarası okunamadı, tedarikçi doğrulanamadı",
+    "reason_duplicate": "Mükerrer olabilir: aynı vergi no ve fatura no ile {count} kayıt var",
+
+    "approval_title": "🧾 Onay bekleyen fatura #{id}",
+    "label_supplier": "Firma",
+    "label_invoice_no": "Fatura no",
+    "label_date": "Tarih",
+    "label_total": "Toplam",
+    "approval_why": "Neden onaya düştü:",
+    "approval_approve": "✅ Onayla",
+    "approval_reject": "❌ Reddet",
+
+    "decision_page_title": "Fatura kararı",
+    "decision_invoice": "Fatura",
+    "decision_approved": "onaylandı ✅",
+    "decision_rejected": "reddedildi ❌",
+    "decision_recorded": "Karar kaydedildi. Bu sayfayı kapatabilirsiniz.",
+
+    "error_failed": "⚠️ {workflow} hata verdi",
+    "error_unknown": "Bilinmeyen hata",
+
+    "sheet_tab": "Faturalar",
+    "col_record": "Kayıt",
+    "col_invoice_date": "Fatura Tarihi",
+    "col_supplier": "Firma",
+    "col_tax_id": "Vergi No",
+    "col_invoice_no": "Fatura No",
+    "col_subtotal": "Ara Toplam",
+    "col_vat": "KDV",
+    "col_total": "Toplam",
+    "col_status": "Durum",
+    "col_source": "Kaynak",
+
+    "chat_title": "Fatura Asistanı",
+    "chat_subtitle": "Faturalar, sözleşmeler ve ödeme politikası",
+    "chat_placeholder": "Sorunuzu yazın...",
+
+    "rag_answer_instruction": " Türkçe cevap ver."
+  }
+}

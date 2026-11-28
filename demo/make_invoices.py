@@ -1,7 +1,8 @@
 """Demo invoices: HTML pages printed to PDF with Edge (or Chrome) in headless mode.
 
 The PDFs have a real text layer and Turkish characters, and look like the
-e-Arşiv invoices a Turkish SME receives. All companies and numbers are made up.
+e-Arşiv invoices a Turkish SME receives; their content is Turkish on purpose.
+All companies and numbers are made up.
 
     python demo/make_invoices.py
 """
@@ -13,7 +14,7 @@ import tempfile
 from decimal import Decimal
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parent / "faturalar"
+OUT = Path(__file__).resolve().parent / "invoices"
 
 BROWSERS = [
     r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
@@ -27,7 +28,7 @@ BUYER = ("XYZ Market Ltd. Şti.", "9876543210", "Atatürk Cad. No: 42, Kadıköy
 INVOICES = [
     {
         # Known supplier, under the 10,000 TL limit: approved automatically.
-        "file": "1-abc-gida-otomatik-onay.pdf",
+        "file": "1-abc-gida-auto-approved.pdf",
         "supplier": ("ABC Gıda Sanayi ve Ticaret A.Ş.", "1234567890",
                      "Organize Sanayi Bölgesi 3. Cad. No: 7, Gebze / Kocaeli", "Gebze"),
         "number": "ABC2026000318426", "date": "25.11.2026", "color": "#1f6f43",
@@ -35,7 +36,7 @@ INVOICES = [
     },
     {
         # Supplier not on the approved list: goes to Telegram for approval.
-        "file": "2-deniz-ambalaj-onay-gerekli.pdf",
+        "file": "2-deniz-ambalaj-needs-approval.pdf",
         "supplier": ("Deniz Ambalaj San. Tic. Ltd. Şti.", "4567890123",
                      "İkitelli OSB Mah. Ambalajcılar Sitesi B Blok No: 12, Başakşehir / İstanbul",
                      "İkitelli"),
@@ -45,7 +46,7 @@ INVOICES = [
     },
     {
         # Known supplier, but over the limit: needs the accounting manager.
-        "file": "3-abc-gida-limit-ustu.pdf",
+        "file": "3-abc-gida-over-limit.pdf",
         "supplier": ("ABC Gıda Sanayi ve Ticaret A.Ş.", "1234567890",
                      "Organize Sanayi Bölgesi 3. Cad. No: 7, Gebze / Kocaeli", "Gebze"),
         "number": "ABC2026000318431", "date": "26.11.2026", "color": "#1f6f43",

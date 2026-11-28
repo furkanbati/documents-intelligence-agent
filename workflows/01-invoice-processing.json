@@ -1,0 +1,663 @@
+{
+  "id": "InvoiceProcess01",
+  "name": "01 Invoice processing",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "invoice",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "name": "Invoice received",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "id": "invoice-received",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "invoiceApiKey001",
+          "name": "Invoice API key"
+        }
+      },
+      "webhookId": "invoice-processing-webhook",
+      "notes": "Requests without the X-API-Key header are rejected (.env: INVOICE_API_KEY)."
+    },
+    {
+      "parameters": {
+        "jsCode": "// ---- Settings: change these per client ----\nconst SETTINGS = {\n  // '' = the extractor's default; 'accurate' (OpenAI) or 'private' (local)\n  profile: '',\n  doc_type: 'invoice',\n  // Invoices above this amount always need approval.\n  auto_approve_limit: 10000,\n  // Telegram chat that receives approval requests. setup.ps1 fills it from\n  // TELEGRAM_CHAT_ID in .env (scripts/render-workflows.js).\n  telegram_chat_id: '__TELEGRAM_CHAT_ID__',\n};\n\nconst binary = $input.item.binary || {};\nconst keys = Object.keys(binary);\nif (!keys.length) {\n  throw new Error(\"No file in the request: send it as multipart/form-data in the 'file' field.\");\n}\nconst file = binary[keys[0]];\nconst body = $json.body || {};\n\nreturn {\n  json: {\n    source: body.source || 'webhook',\n    file_name: file.fileName || keys[0],\n    settings: SETTINGS,\n  },\n  binary: { document: file },\n};\n",
+        "mode": "runOnceForEachItem"
+      },
+      "name": "Prepare",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ],
+      "id": "prepare"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://extractor:8000/extract",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "document"
+            },
+            {
+              "name": "doctype",
+              "value": "={{ $json.settings.doc_type }}"
+            },
+            {
+              "name": "profile",
+              "value": "={{ $json.settings.profile }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "name": "Extract fields",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        300
+      ],
+      "id": "extract-fields",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000
+    },
+    {
+      "parameters": {
+        "jsCode": "const T = __MESSAGES__;\nconst t = (key, values = {}) => (T[key] ?? key).replace(/\\{(\\w+)\\}/g, (_, name) => values[name] ?? '');\nconst money = v => `${Number(v).toLocaleString(T.locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL`;\n// Turns the extractor's result into a record and adds our own checks.\nconst prepared = $('Prepare').item.json;\nconst r = $json;\nconst n = r.normalized || {};\nconst f = r.fields || {};\nconst FIELDS = ['company', 'tax_id', 'invoice_number', 'date', 'subtotal', 'tax', 'total'];\n\nconst reasons = new Set();\nfor (const [field, note] of Object.entries(r.review || {})) {\n  reasons.add(t('reason_field', { field: t('field_' + field), note: T['note_' + note] ?? note }));\n}\n// The extractor's own gate (line item totals etc.). Field notes are above.\nif (r.gate && !r.gate.accepted) {\n  for (const reason of r.gate.reasons || []) {\n    if (!FIELDS.some(field => reason.startsWith(field + ' '))) {\n      reasons.add(t('reason_extractor', { reason }));\n    }\n  }\n}\n\nconst num = v => (v === null || v === undefined || v === '' || isNaN(Number(v))) ? null : Number(v);\nconst subtotal = num(n.subtotal), vat = num(n.tax), total = num(n.total);\nif (subtotal !== null && vat !== null && total !== null && Math.abs(subtotal + vat - total) > 0.05) {\n  reasons.add(t('reason_amounts', { subtotal: money(subtotal), vat: money(vat), total: money(total) }));\n}\nconst limit = prepared.settings.auto_approve_limit;\nif (total !== null && total > limit) {\n  reasons.add(t('reason_limit', { total: money(total), limit: money(limit) }));\n}\n\nconst clean = v => (v || '').toString().trim() || null;\nconst tax_id = (f.tax_id || '').replace(/[^0-9A-Za-z]/g, '') || null;\nconst date = /^\\d{4}-\\d{2}-\\d{2}$/.test(n.date || '') ? n.date : null;\n\n// Line boxes are large and useless in the record.\nconst { lines, field_lines, ...raw } = r;\n\nreturn {\n  json: {\n    record: {\n      source: prepared.source,\n      file_name: prepared.file_name,\n      supplier: clean(f.company),\n      tax_id,\n      invoice_number: clean(f.invoice_number),\n      invoice_date: date,\n      subtotal,\n      vat,\n      total,\n      method: r.method || null,\n    },\n    reasons: [...reasons],\n    raw,\n  },\n};\n",
+        "mode": "runOnceForEachItem"
+      },
+      "name": "Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        300
+      ],
+      "id": "check"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n    (SELECT name FROM invoicing.suppliers WHERE tax_id = $1::text) AS supplier,\n    (SELECT count(*) FROM invoicing.invoices\n      WHERE tax_id = $1::text AND invoice_number = $2::text AND status <> 'rejected')::int AS duplicates;",
+        "options": {
+          "queryReplacement": "={{ [$json.record.tax_id, $json.record.invoice_number] }}"
+        }
+      },
+      "name": "Supplier and duplicates",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        880,
+        300
+      ],
+      "id": "supplier-and-duplicates",
+      "credentials": {
+        "postgres": {
+          "id": "pgInvoices000001",
+          "name": "Postgres (invoices)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const T = __MESSAGES__;\nconst t = (key, values = {}) => (T[key] ?? key).replace(/\\{(\\w+)\\}/g, (_, name) => values[name] ?? '');\nconst money = v => `${Number(v).toLocaleString(T.locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL`;\n// Adds the supplier and duplicate check results and sets the status.\nconst c = $('Check').item.json;\nconst reasons = [...c.reasons];\n\nif (!$json.supplier) {\n  reasons.push(c.record.tax_id\n    ? t('reason_unknown_supplier', { tax_id: c.record.tax_id })\n    : t('reason_no_tax_id'));\n}\nif (Number($json.duplicates) > 0) {\n  reasons.push(t('reason_duplicate', { count: $json.duplicates }));\n}\n\nconst status = reasons.length ? 'pending_approval' : 'auto_approved';\n// This execution waits in the Wait node until this URL is called.\nconst base = $execution.resumeUrl;\nconst sep = base.includes('?') ? '&' : '?';\n\nreturn {\n  json: {\n    ...c.record,\n    status,\n    reasons,\n    approval_url: status === 'pending_approval' ? base : null,\n    links: status === 'pending_approval'\n      ? { approve: `${base}${sep}decision=approve`, reject: `${base}${sep}decision=reject` }\n      : null,\n    raw: c.raw,\n  },\n};\n",
+        "mode": "runOnceForEachItem"
+      },
+      "name": "Decide",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ],
+      "id": "decide"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO invoicing.invoices\n    (source, file_name, supplier, tax_id, invoice_number, invoice_date,\n     subtotal, vat, total, method, status, reasons, approval_url, raw_result)\nVALUES ($1, $2, $3, $4, $5, $6::date, $7::numeric, $8::numeric, $9::numeric,\n        $10, $11, $12::jsonb, $13, $14::jsonb)\nRETURNING id, source, file_name, supplier, tax_id, invoice_number,\n    to_char(invoice_date, 'YYYY-MM-DD') AS invoice_date, subtotal, vat, total,\n    method, status, reasons, approval_url, decided_by, decided_at;",
+        "options": {
+          "queryReplacement": "={{ [$json.source, $json.file_name, $json.supplier, $json.tax_id, $json.invoice_number, $json.invoice_date, $json.subtotal, $json.vat, $json.total, $json.method, $json.status, JSON.stringify($json.reasons), $json.approval_url, JSON.stringify($json.raw)] }}"
+        }
+      },
+      "name": "Save record",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1320,
+        300
+      ],
+      "id": "save-record",
+      "credentials": {
+        "postgres": {
+          "id": "pgInvoices000001",
+          "name": "Postgres (invoices)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { id: $json.id, status: $json.status, reasons: $json.reasons, supplier: $json.supplier, invoice_number: $json.invoice_number, total: $json.total, links: $('Decide').item.json.links } }}",
+        "options": {}
+      },
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1540,
+        300
+      ],
+      "id": "respond"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "Needs approval?",
+              "leftValue": "={{ $json.status }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "pending_approval"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Needs approval?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1760,
+        300
+      ],
+      "id": "needs-approval?"
+    },
+    {
+      "parameters": {
+        "jsCode": "const T = __MESSAGES__;\nconst t = (key, values = {}) => (T[key] ?? key).replace(/\\{(\\w+)\\}/g, (_, name) => values[name] ?? '');\nconst money = v => `${Number(v).toLocaleString(T.locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL`;\nconst b = $json;\nconst links = $('Decide').item.json.links;\nconst text = [\n  t('approval_title', { id: b.id }),\n  `${t('label_supplier')}: ${b.supplier ?? '-'}`,\n  `${t('label_invoice_no')}: ${b.invoice_number ?? '-'}`,\n  `${t('label_date')}: ${b.invoice_date ? String(b.invoice_date).slice(0, 10) : '-'}`,\n  `${t('label_total')}: ${b.total == null ? '-' : money(b.total)}`,\n  '',\n  t('approval_why'),\n  ...b.reasons.map(r => `• ${r}`),\n  '',\n  `${t('approval_approve')}: ${links.approve}`,\n  `${t('approval_reject')}: ${links.reject}`,\n].join('\\n');\n\nreturn { json: { ...b, chat_id: $('Prepare').item.json.settings.telegram_chat_id, text } };\n",
+        "mode": "runOnceForEachItem"
+      },
+      "name": "Approval message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1980,
+        180
+      ],
+      "id": "approval-message"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "disable_web_page_preview": true
+        }
+      },
+      "name": "Send to Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2200,
+        180
+      ],
+      "id": "send-to-telegram",
+      "credentials": {
+        "telegramApi": {
+          "id": "telegramBot00001",
+          "name": "Telegram bot"
+        }
+      },
+      "disabled": true,
+      "notes": "setup.ps1 enables it when TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are in .env."
+    },
+    {
+      "parameters": {
+        "resume": "webhook",
+        "httpMethod": "GET",
+        "responseMode": "responseNode",
+        "limitWaitTime": true,
+        "limitType": "afterTimeInterval",
+        "resumeAmount": 7,
+        "resumeUnit": "days",
+        "options": {}
+      },
+      "name": "Wait for decision",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        2420,
+        180
+      ],
+      "id": "wait-for-decision",
+      "webhookId": "invoice-wait-for-decision"
+    },
+    {
+      "parameters": {
+        "jsCode": "// The decision from the approval link. After a timeout there is no query and\n// the record stays pending.\nconst decision = ($json.query || {}).decision;\nconst status = decision === 'approve' ? 'approved' : decision === 'reject' ? 'rejected' : '';\nreturn { json: { id: $('Save record').item.json.id, status, decided_by: status ? 'approval link' : null } };\n",
+        "mode": "runOnceForEachItem"
+      },
+      "name": "Read decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        180
+      ],
+      "id": "read-decision"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "Decision made?",
+              "leftValue": "={{ $json.status }}",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Decision made?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2860,
+        180
+      ],
+      "id": "decision-made?"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE invoicing.invoices\n   SET status = $2::text, decided_by = $3::text, decided_at = now()\n WHERE id = $1::bigint AND status = 'pending_approval'\nRETURNING id, source, file_name, supplier, tax_id, invoice_number,\n    to_char(invoice_date, 'YYYY-MM-DD') AS invoice_date, subtotal, vat, total,\n    method, status, reasons, approval_url, decided_by, decided_at;",
+        "options": {
+          "queryReplacement": "={{ [$json.id, $json.status, $json.decided_by] }}"
+        }
+      },
+      "name": "Save decision",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        3080,
+        100
+      ],
+      "id": "save-decision",
+      "credentials": {
+        "postgres": {
+          "id": "pgInvoices000001",
+          "name": "Postgres (invoices)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "=<!doctype html><html lang=\"__LANGUAGE__\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>__T_decision_page_title__</title></head><body style=\"font-family:system-ui,sans-serif;padding:2rem;max-width:32rem;margin:auto\"><h2>__T_decision_invoice__ #{{ $json.id }} {{ $json.status === 'approved' ? '__T_decision_approved__' : '__T_decision_rejected__' }}</h2><p>__T_decision_recorded__</p></body></html>",
+        "options": {
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          }
+        }
+      },
+      "name": "Decision page",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        3300,
+        100
+      ],
+      "id": "decision-page"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "Approved?",
+              "leftValue": "={{ $json.status }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "approved"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3520,
+        100
+      ],
+      "id": "approved?"
+    },
+    {
+      "parameters": {
+        "jsCode": "const T = __MESSAGES__;\nconst t = (key, values = {}) => (T[key] ?? key).replace(/\\{(\\w+)\\}/g, (_, name) => values[name] ?? '');\nconst money = v => `${Number(v).toLocaleString(T.locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL`;\nconst b = $json;\nreturn {\n  json: {\n    [t('col_record')]: b.id,\n    [t('col_invoice_date')]: b.invoice_date ? String(b.invoice_date).slice(0, 10) : '',\n    [t('col_supplier')]: b.supplier ?? '',\n    [t('col_tax_id')]: b.tax_id ?? '',\n    [t('col_invoice_no')]: b.invoice_number ?? '',\n    [t('col_subtotal')]: b.subtotal ?? '',\n    [t('col_vat')]: b.vat ?? '',\n    [t('col_total')]: b.total ?? '',\n    [t('col_status')]: b.status,\n    [t('col_source')]: b.source ?? '',\n  },\n};\n",
+        "mode": "runOnceForEachItem"
+      },
+      "name": "Sheets row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3740,
+        400
+      ],
+      "id": "sheets-row"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "url",
+          "value": "__GOOGLE_SHEET_URL__"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "__T_sheet_tab__"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      },
+      "name": "Write to Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3960,
+        400
+      ],
+      "id": "write-to-google-sheets",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "googleSheets0001",
+          "name": "Google Sheets"
+        }
+      },
+      "disabled": true,
+      "notes": "setup.ps1 enables it when n8n has a Google Sheets credential and .env has GOOGLE_SHEET_URL. The spreadsheet needs an 'Invoices' tab with a header row."
+    }
+  ],
+  "connections": {
+    "Invoice received": {
+      "main": [
+        [
+          {
+            "node": "Prepare",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare": {
+      "main": [
+        [
+          {
+            "node": "Extract fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract fields": {
+      "main": [
+        [
+          {
+            "node": "Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check": {
+      "main": [
+        [
+          {
+            "node": "Supplier and duplicates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supplier and duplicates": {
+      "main": [
+        [
+          {
+            "node": "Decide",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide": {
+      "main": [
+        [
+          {
+            "node": "Save record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save record": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond": {
+      "main": [
+        [
+          {
+            "node": "Needs approval?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs approval?": {
+      "main": [
+        [
+          {
+            "node": "Approval message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sheets row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approval message": {
+      "main": [
+        [
+          {
+            "node": "Send to Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to Telegram": {
+      "main": [
+        [
+          {
+            "node": "Wait for decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for decision": {
+      "main": [
+        [
+          {
+            "node": "Read decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read decision": {
+      "main": [
+        [
+          {
+            "node": "Decision made?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decision made?": {
+      "main": [
+        [
+          {
+            "node": "Save decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save decision": {
+      "main": [
+        [
+          {
+            "node": "Decision page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decision page": {
+      "main": [
+        [
+          {
+            "node": "Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved?": {
+      "main": [
+        [
+          {
+            "node": "Sheets row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets row": {
+      "main": [
+        [
+          {
+            "node": "Write to Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Istanbul",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "errorWorkflow": "ErrorReport00099"
+  },
+  "pinData": {},
+  "tags": []
+}

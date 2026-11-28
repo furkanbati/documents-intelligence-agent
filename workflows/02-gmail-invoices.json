@@ -1,6 +1,6 @@
 {
-  "id": "GmailFatura00002",
-  "name": "02 Gmail eki → fatura işleme",
+  "id": "GmailInvoices002",
+  "name": "02 Gmail attachments → invoice processing",
   "active": false,
   "nodes": [
     {
@@ -19,41 +19,41 @@
         },
         "options": {
           "downloadAttachments": true,
-          "dataPropertyAttachmentsPrefixName": "ek_"
+          "dataPropertyAttachmentsPrefixName": "attachment_"
         }
       },
-      "name": "Yeni e-posta",
+      "name": "New email",
       "type": "n8n-nodes-base.gmailTrigger",
       "typeVersion": 1.2,
       "position": [
         0,
         300
       ],
-      "id": "yeni-e-posta",
+      "id": "new-email",
       "credentials": {
         "gmailOAuth2": {
-          "id": "gmailHesap000001",
-          "name": "Gmail hesabı"
+          "id": "gmailAccount0001",
+          "name": "Gmail account"
         }
       }
     },
     {
       "parameters": {
-        "jsCode": "// Her ek ayrı bir belge olur; yalnızca PDF, XML ve görseller.\nconst UZANTILAR = /\\.(pdf|xml|png|jpe?g|webp|tiff?)$/i;\nconst cikti = [];\nfor (const item of $input.all()) {\n  const gonderen = item.json.from?.text || item.json.from?.value?.[0]?.address || '';\n  for (const [anahtar, dosya] of Object.entries(item.binary || {})) {\n    if (!UZANTILAR.test(dosya.fileName || '')) continue;\n    cikti.push({ json: { kaynak: 'gmail', gonderen, konu: item.json.subject || '' },\n                 binary: { belge: dosya } });\n  }\n}\nreturn cikti;\n"
+        "jsCode": "// Each attachment becomes its own document; only PDFs, XML and images.\nconst EXTENSIONS = /\\.(pdf|xml|png|jpe?g|webp|tiff?)$/i;\nconst out = [];\nfor (const item of $input.all()) {\n  const sender = item.json.from?.text || item.json.from?.value?.[0]?.address || '';\n  for (const [key, file] of Object.entries(item.binary || {})) {\n    if (!EXTENSIONS.test(file.fileName || '')) continue;\n    out.push({ json: { source: 'gmail', sender, subject: item.json.subject || '' },\n               binary: { document: file } });\n  }\n}\nreturn out;\n"
       },
-      "name": "Ekleri ayır",
+      "name": "Split attachments",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
         220,
         300
       ],
-      "id": "ekleri-ayır"
+      "id": "split-attachments"
     },
     {
       "parameters": {
         "method": "POST",
-        "url": "http://localhost:5678/webhook/fatura",
+        "url": "http://localhost:5678/webhook/invoice",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
@@ -63,10 +63,10 @@
             {
               "parameterType": "formBinaryData",
               "name": "file",
-              "inputDataFieldName": "belge"
+              "inputDataFieldName": "document"
             },
             {
-              "name": "kaynak",
+              "name": "source",
               "value": "gmail"
             }
           ]
@@ -75,39 +75,39 @@
           "timeout": 300000
         }
       },
-      "name": "Fatura işlemeye gönder",
+      "name": "Send to invoice processing",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
         440,
         300
       ],
-      "id": "fatura-işlemeye-gönder",
+      "id": "send-to-invoice-processing",
       "credentials": {
         "httpHeaderAuth": {
-          "id": "faturaApiAnahtar",
-          "name": "Fatura API anahtarı"
+          "id": "invoiceApiKey001",
+          "name": "Invoice API key"
         }
       }
     }
   ],
   "connections": {
-    "Yeni e-posta": {
+    "New email": {
       "main": [
         [
           {
-            "node": "Ekleri ayır",
+            "node": "Split attachments",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Ekleri ayır": {
+    "Split attachments": {
       "main": [
         [
           {
-            "node": "Fatura işlemeye gönder",
+            "node": "Send to invoice processing",
             "type": "main",
             "index": 0
           }
@@ -120,7 +120,7 @@
     "timezone": "Europe/Istanbul",
     "saveDataSuccessExecution": "all",
     "saveManualExecutions": true,
-    "errorWorkflow": "HataBildirim0099"
+    "errorWorkflow": "ErrorReport00099"
   },
   "pinData": {},
   "tags": []

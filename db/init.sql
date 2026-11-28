@@ -1,50 +1,50 @@
--- Belge kayıtları. n8n kendi tablolarını public şemasında tutar; bunlar ayrı.
+-- Invoice records. n8n keeps its own tables in the public schema; these are separate.
 
-CREATE SCHEMA IF NOT EXISTS fatura;
+CREATE SCHEMA IF NOT EXISTS invoicing;
 
--- Bilinen tedarikçiler. Listede olmayan vergi numarası manuel onaya düşer.
-CREATE TABLE fatura.tedarikciler (
-    vergi_no    TEXT PRIMARY KEY,
-    unvan       TEXT NOT NULL,
-    eklenme     TIMESTAMPTZ NOT NULL DEFAULT now()
+-- Approved suppliers. An invoice from a tax ID not on this list needs approval.
+CREATE TABLE invoicing.suppliers (
+    tax_id      TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    added_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- İşlenen her belge bir satır. Durumlar:
---   otomatik_onay  tüm kontroller geçti, insan bakmadı
---   onay_bekliyor  bir kontrol takıldı, onay linki gönderildi
---   onaylandi / reddedildi  bir kişi karar verdi
-CREATE TABLE fatura.belgeler (
+-- One row per processed invoice. Statuses:
+--   auto_approved     every check passed, nobody looked at it
+--   pending_approval  a check failed, an approval link was sent
+--   approved / rejected  a person decided
+CREATE TABLE invoicing.invoices (
+    id              BIGSERIAL PRIMARY KEY,
+    received_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    source          TEXT,           -- webhook, gmail, telegram ...
+    file_name       TEXT,
+    supplier        TEXT,
+    tax_id          TEXT,
+    invoice_number  TEXT,
+    invoice_date    DATE,
+    subtotal        NUMERIC(14, 2),
+    vat             NUMERIC(14, 2),
+    total           NUMERIC(14, 2),
+    method          TEXT,           -- the extractor engine that read it (e2, e3, e5, xml ...)
+    status          TEXT NOT NULL,
+    reasons         JSONB NOT NULL DEFAULT '[]',
+    approval_url    TEXT,
+    decided_by      TEXT,
+    decided_at      TIMESTAMPTZ,
+    raw_result      JSONB,
+    CONSTRAINT valid_status CHECK (
+        status IN ('auto_approved', 'pending_approval', 'approved', 'rejected'))
+);
+
+CREATE INDEX invoices_duplicates ON invoicing.invoices (tax_id, invoice_number);
+CREATE INDEX invoices_status ON invoicing.invoices (status);
+
+-- Written by the error report workflow.
+CREATE TABLE invoicing.errors (
     id             BIGSERIAL PRIMARY KEY,
-    alinma         TIMESTAMPTZ NOT NULL DEFAULT now(),
-    kaynak         TEXT,           -- webhook, gmail, telegram ...
-    dosya_adi      TEXT,
-    firma          TEXT,
-    vergi_no       TEXT,
-    fatura_no      TEXT,
-    fatura_tarihi  DATE,
-    ara_toplam     NUMERIC(14, 2),
-    kdv            NUMERIC(14, 2),
-    toplam         NUMERIC(14, 2),
-    yontem         TEXT,           -- extractor'ın kullandığı motor (e2, e3, e5, xml ...)
-    durum          TEXT NOT NULL,
-    nedenler       JSONB NOT NULL DEFAULT '[]',
-    onay_linki     TEXT,
-    karar_veren    TEXT,
-    karar_zamani   TIMESTAMPTZ,
-    ham_sonuc      JSONB,
-    CONSTRAINT durum_gecerli CHECK (
-        durum IN ('otomatik_onay', 'onay_bekliyor', 'onaylandi', 'reddedildi'))
-);
-
-CREATE INDEX belgeler_mukerrer ON fatura.belgeler (vergi_no, fatura_no);
-CREATE INDEX belgeler_durum ON fatura.belgeler (durum);
-
--- Hata workflow'unun kayıtları.
-CREATE TABLE fatura.hatalar (
-    id          BIGSERIAL PRIMARY KEY,
-    zaman       TIMESTAMPTZ NOT NULL DEFAULT now(),
-    workflow    TEXT,
-    node        TEXT,
-    mesaj       TEXT,
-    yurutme_url TEXT
+    occurred_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    workflow       TEXT,
+    node           TEXT,
+    message        TEXT,
+    execution_url  TEXT
 );
