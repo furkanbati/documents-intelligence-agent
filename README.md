@@ -1,97 +1,65 @@
 # Documents Intelligence Agent
 
-## In English
-
-An **n8n** automation for accounts payable. Invoices are read, checked, and
-either approved automatically or sent to a person for approval. A Turkish
-AI assistant answers questions about the invoices and the company's documents.
+An **n8n** automation for accounts payable. Invoices arriving by email or
+webhook are read, checked, and either approved automatically or sent to a
+person for approval on Telegram. An AI assistant answers questions about the
+invoices and the company's contracts and policies, in English or Turkish.
 Everything runs in Docker and can run fully on-premises with local models.
 
-**How an invoice flows**
+The reading and searching stay in two existing services; n8n connects them:
 
-1. An invoice arrives as an email attachment (Gmail) or is posted to a webhook
-   protected by an API key. It can be a PDF, a photo or a Turkish e-Fatura XML.
-2. [scanned-doc-extractor](https://github.com/furkanbati/scanned-doc-extractor)
-   reads the supplier, tax number, invoice number, date, subtotal, VAT and total.
-3. The workflow checks them: missing fields, subtotal + VAT = total, an amount
-   limit, a known supplier, and duplicates of an earlier invoice.
-4. If every check passes, the invoice is approved automatically and recorded
-   (Postgres, Google Sheets). Otherwise the approver gets a Telegram message
-   with the reasons and signed approve/reject links. The workflow waits up to
-   7 days for the decision and records who decided and when.
-5. Errors in any workflow are logged and reported, so no invoice is lost silently.
-
-**The assistant** is an n8n AI Agent with three tools: two fixed, parameterised
-SQL queries over the invoices (the model fills in filters and cannot write SQL
-or change data), and a document tool backed by
-[enterprise-rag-assistant](https://github.com/furkanbati/enterprise-rag-assistant)
-for contracts and policies, tables included. It remembers the conversation
-in Postgres. Example: *"How much did we approve for ABC Gıda?"* → 5,353.20 TL,
-with the breakdown; *"What is the payment term in our contract?"* → 30 days,
-quoting the contract.
-
-**Measured on a laptop CPU** (Intel Core Ultra 5 225H, no GPU, `qwen3.5:4b`):
-an invoice is processed in about 3 seconds; the assistant answers in 11–70
-seconds. Ollama's default of one thread per core dropped generation on this
-hybrid-core CPU to 0.35 tokens/s (7 minutes per answer); setup now creates a
-thread-tuned model alias, which runs at 16 tokens/s. Switching the assistant
-to OpenAI makes answers faster when the documents may leave the server.
-
-**Run it** (Windows, Docker Desktop): clone this repository next to the two
-service repositories and run `kurulum.ps1`. It generates the secrets, starts
-the services, imports the credentials and workflows, and loads the sample
-documents. Details are in the Turkish sections below:
-[Kurulum](#kurulum) (setup), [Erişim ve güvenlik](#erişim-ve-güvenlik) (access),
-[Fatura asistanı](#fatura-asistanı-03) (assistant), [Hız](#hız) (speed).
-
----
-
-E-posta, webhook veya Telegram'dan gelen faturaları okuyan, kontrol eden,
-şüpheli olanları onaya gönderen ve sonucu kaydeden bir **n8n** otomasyonu.
-
-Okuma ve kontrol işi mevcut servislerde kalır, n8n bunları birbirine bağlar:
-
-| Parça | Görevi |
+| Part | Role |
 |---|---|
-| **n8n** | Tetikleyiciler, akış, onay mesajları, Google Sheets |
-| **[scanned-doc-extractor](https://github.com/furkanbati/scanned-doc-extractor)** | PDF, görsel veya e-Fatura XML'den alanları çıkarır |
-| **[enterprise-rag-assistant](https://github.com/furkanbati/enterprise-rag-assistant)** | Sözleşme ve politika belgelerinden kaynaklı cevap |
-| **Postgres** | Belge kayıtları, tedarikçi listesi, hatalar, sohbet hafızası (ve n8n'in kendi verisi) |
-| **Ollama** | Yerel modeller: asistan, RAG ve extractor'ın gizli modu |
+| **n8n** | Triggers, the flow, approval messages, Google Sheets |
+| **[scanned-doc-extractor](https://github.com/furkanbati/scanned-doc-extractor)** | Extracts the fields from a PDF, a photo or a Turkish e-Fatura XML |
+| **[enterprise-rag-assistant](https://github.com/furkanbati/enterprise-rag-assistant)** | Answers from contracts and policy documents, with sources |
+| **Postgres** | Invoice records, the supplier list, errors, chat memory (and n8n's own data) |
+| **Ollama** | Local models: the assistant, RAG, and the extractor's private mode |
 
-## Akış
+The product itself is Turkish (Turkish invoices, e-Fatura, Turkish messages),
+so some names below are Turkish: they are the actual node, table and status
+names you will see in n8n and the database.
+
+## Flow
 
 ```
 Webhook /fatura ─┐
-Gmail eki ───────┤ (02, kimlik bilgisi eklenince)
+Gmail attachment ┤ (workflow 02, once a credential is added)
                  ▼
           Hazırla ──► Alanları çıkar (extractor) ──► Kontrol et
-                                                        │  eksik alan, KDV tutarlılığı,
-                                                        │  tutar limiti, extractor kapısı
+          (prepare)   (extract fields)               (check)
+                                                        │  missing fields, VAT arithmetic,
+                                                        │  amount limit, extractor's own gate
                                                         ▼
-                           Tedarikçi ve mükerrer (Postgres) ──► Karar ver ──► Kayıt ekle ──► Yanıtla
-                                                                                              │
-                         ┌─────────────── onay gerekli mi? ───────────────────────────────────┘
-                         │ evet                                       │ hayır (otomatik_onay)
+            Tedarikçi ve mükerrer (Postgres) ──► Karar ver ──► Kayıt ekle ──► Yanıtla
+            (supplier and duplicate check)        (decide)     (save)         (respond)
+                                                                                 │
+                         ┌──────────── approval needed? ─────────────────────────┘
+                         │ yes                                        │ no (otomatik_onay)
                          ▼                                            ▼
-        Onay mesajı ─► Telegram ─► Karar bekle (link)           Sheets satırı ─► Google Sheets
-                                          │
-                       Kararı kaydet ─► Karar sayfası ─► onaylandıysa ─► Sheets satırı
+        Approval message ─► Telegram ─► Wait for decision (link)   Sheets row ─► Google Sheets
+                                                │
+                      Save decision ─► Decision page ─► if approved ─► Sheets row
 ```
 
-Bir fatura **otomatik onaylanır** ancak tüm kontrollerden geçerse: alanlar
-okunmuş, ara toplam + KDV = toplam, toplam limitin altında, tedarikçi
-`fatura.tedarikciler` listesinde ve aynı vergi no + fatura no daha önce gelmemiş.
-Biri bile takılırsa kayıt `onay_bekliyor` olur ve nedenleriyle birlikte
-onay/red linkleri gönderilir. Linkler n8n tarafından imzalanır ve 7 gün geçerlidir.
+An invoice is **approved automatically** only if every check passes: all
+fields were read, subtotal + VAT = total, the total is under the limit, the
+supplier is in the `fatura.tedarikciler` (suppliers) table, and no earlier
+invoice has the same tax number and invoice number. If any check fails, the
+record gets the status `onay_bekliyor` (waiting for approval) and the approver
+receives approve/reject links together with the reasons. The links are signed
+by n8n and valid for 7 days.
 
-Her hata `99 Hata bildirimi` workflow'una düşer, `fatura.hatalar` tablosuna yazılır
-ve (açıldığında) Telegram'a bildirilir.
+Invoice statuses: `otomatik_onay` (approved by the system), `onay_bekliyor`
+(waiting), `onaylandi` (approved by a person), `reddedildi` (rejected).
 
-## Kurulum
+Every error goes to the `99 Hata bildirimi` (error report) workflow, is written
+to the `fatura.hatalar` table and, once enabled, reported on Telegram.
 
-Gerekenler: Docker Desktop ve git. Extractor ve RAG servisleri kaynak koddan
-build edildiği için üç repo aynı klasörde yan yana olmalı:
+## Setup
+
+Requirements: Docker Desktop and git. The extractor and RAG services are built
+from source, so the three repositories must sit side by side in one folder:
 
 ```powershell
 git clone https://github.com/furkanbati/documents-intelligence-agent.git
@@ -113,48 +81,50 @@ cd documents-intelligence-agent
 powershell -ExecutionPolicy Bypass -File .\kurulum.ps1
 ```
 
-İlk kurulumda imajlar build edilir ve modeller indirilir (asistan modeli
-yaklaşık 3 GB). Bu birkaç dakikadan uzun sürebilir.
+The first run builds the images and downloads the models (the assistant model
+is about 3 GB), so it can take well over a few minutes.
 
-Betik sırasıyla şunları yapar:
+The setup script (`kurulum.ps1`):
 
-1. `.env` yoksa oluşturur; boş gizli değerleri (veritabanı şifresi, şifreleme
-   anahtarı, fatura API anahtarı, asistan şifresi) rastgele üretir. Dolu
-   değerlere dokunmaz.
-2. `docker compose up -d --build` ile servisleri başlatır.
-3. Kimlik bilgilerini ve `workflows/` klasörünü n8n'e yükler.
-4. Fatura, asistan ve hata workflow'larını yayınlar.
-5. Asistan modelini hazırlar ve örnek belgeleri RAG'e yükler.
+1. Creates `.env` if it is missing, and generates any empty secret (database
+   password, encryption key, invoice API key, assistant password). It never
+   changes values that are already set.
+2. Starts the services with `docker compose up -d --build`.
+3. Imports the credentials and the `workflows/` folder into n8n.
+4. Publishes the invoice, assistant and error workflows.
+5. Prepares the models and loads the sample documents into RAG.
 
-Ardından http://localhost:5678 adresini açıp yönetici hesabını oluşturun.
-Betiği tekrar çalıştırmak güvenlidir; workflow'ları dosyadaki haliyle yeniden yükler.
+Then open http://localhost:5678 and create the n8n admin account. Running the
+script again is safe; it reloads the workflows from the files.
 
-## Erişim ve güvenlik
+## Access and security
 
-| Giriş noktası | Koruma |
+| Entry point | Protection |
 |---|---|
-| Fatura webhook'u (`/webhook/fatura`) | `X-API-Key` başlığı zorunlu (`.env`: `FATURA_API_KEY`); yoksa 403 |
-| Asistan sohbet sayfası | Tarayıcı kullanıcı adı/şifre sorar (`ASISTAN_KULLANICI`, varsayılan `muhasebe`; `ASISTAN_SIFRE`) |
-| Onay/red linkleri | n8n tarafından imzalı, 7 gün geçerli, tek kullanımlık |
-| n8n arayüzü | n8n'in kendi yönetici hesabı |
+| Invoice webhook (`/webhook/fatura`) | `X-API-Key` header required (`.env`: `FATURA_API_KEY`); otherwise 403 |
+| Assistant chat page | Browser asks for username and password (`ASISTAN_KULLANICI`, default `muhasebe`; `ASISTAN_SIFRE`) |
+| Approve/reject links | Signed by n8n, valid for 7 days, single use |
+| n8n editor | n8n's own admin account |
 
-Fatura gönderen her sistem (Gmail workflow'u, ERP, form) bu anahtarı kullanır.
-Anahtar veya şifreyi değiştirmek için `.env`'de değeri değiştirip
-`kurulum.ps1`'i tekrar çalıştırın.
+Every system that sends invoices (the Gmail workflow, an ERP, a form) uses the
+same key. To change the key or the password, edit the value in `.env` and run
+`kurulum.ps1` again.
 
-Portlar yalnızca bu bilgisayara (`127.0.0.1`) açıktır. Sunucuya kurarken önüne
-HTTPS veren bir reverse proxy (ör. Caddy) koyun; bu korumalar şifreli bağlantı
-olmadan yeterli değildir.
+The ports are only open on this machine (`127.0.0.1`). On a server, put a
+reverse proxy with HTTPS (for example Caddy) in front; these protections are
+not enough without an encrypted connection.
 
-> Türkçe Windows notu: PowerShell'in `-match` operatörü Türkçe sistemde `I`
-> harfini `ı` ile eşleştirmeye çalışır ve `FATURA_API_KEY` gibi adları bulamaz.
-> `kurulum.ps1` bu yüzden `-cmatch` kullanır; betiği değiştirirken buna dikkat edin.
+> **Note for Turkish Windows:** PowerShell's `-match` operator is
+> case-insensitive and follows the system culture, where `I` pairs with `ı`,
+> so it fails to match names like `FATURA_API_KEY`. `kurulum.ps1` uses
+> `-cmatch` for this reason; keep that in mind when editing it.
 
-## Deneme
+## Try it
 
-`ornekler/` klasöründe iki uydurma e-Fatura var (aynı tedarikçi, farklı fatura no).
+The `ornekler/` (samples) folder has two made-up e-Fatura invoices from the
+same supplier with different invoice numbers.
 
-Önce anahtarı `.env`'den alın (aynı PowerShell penceresinde kalır):
+First read the API key from `.env` (it stays in this PowerShell window):
 
 ```powershell
 $key = ((Select-String -Path .env -Pattern '^FATURA_API_KEY=' -CaseSensitive).Line -split '=', 2)[1]
@@ -164,9 +134,10 @@ $key = ((Select-String -Path .env -Pattern '^FATURA_API_KEY=' -CaseSensitive).Li
 curl.exe -H "X-API-Key: $key" -F file=@ornekler/efatura-153.xml http://localhost:5678/webhook/fatura
 ```
 
-Tedarikçi henüz kayıtlı olmadığı için yanıt `onay_bekliyor` olur ve içinde
-`linkler.onayla` / `linkler.reddet` adresleri bulunur. Birini tarayıcıda açın.
-Sonra tedarikçiyi ekleyip diğer faturayı gönderin, bu sefer `otomatik_onay` gelir:
+The supplier isn't registered yet, so the response says `onay_bekliyor` and
+contains `linkler.onayla` (approve) and `linkler.reddet` (reject) URLs. Open
+one in a browser. Then register the supplier and send the other invoice; this
+time it comes back `otomatik_onay`:
 
 ```powershell
 docker compose exec postgres psql -U otomasyon -d otomasyon -c "insert into fatura.tedarikciler values ('1234567890', 'ABC Gıda Sanayi ve Ticaret A.Ş.')"
@@ -176,135 +147,139 @@ docker compose exec postgres psql -U otomasyon -d otomasyon -c "insert into fatu
 curl.exe -H "X-API-Key: $key" -F file=@ornekler/efatura-154.xml http://localhost:5678/webhook/fatura
 ```
 
-Kayıtları görmek için:
+To see the records:
 
 ```powershell
 docker compose exec postgres psql -U otomasyon -d otomasyon -c "select id, durum, firma, fatura_no, toplam, nedenler from fatura.belgeler order by id"
 ```
 
-PDF ve görseller de aynı adrese gönderilir. Okuma modu `Hazırla` node'undaki
-`profil` ayarından seçilir: `accurate` (OpenAI, `.env`'de `OPENAI_API_KEY`
-gerekir), `private` (yerel model) veya boş (extractor seçer).
+PDFs and images go to the same URL. The reading mode is the `profil` setting
+in the *Hazırla* node: `accurate` (OpenAI; needs `OPENAI_API_KEY` in `.env`),
+`private` (local model), or empty (the extractor chooses).
 
-## Fatura asistanı (03)
+## The assistant (workflow 03)
 
-Faturalar ve şirket belgeleri hakkında Türkçe soru-cevap. Sohbet sayfası:
-http://localhost:5678/webhook/fatura-asistani/chat (kullanıcı adı ve şifre `.env`'de;
-Telegram bağlanınca bot da aynı asistana gider).
+Questions and answers about the invoices and the company's documents. Chat
+page: http://localhost:5678/webhook/fatura-asistani/chat (the username and
+password are in `.env`; once Telegram is connected, the bot reaches the same
+assistant). It answers in the language of the question.
 
-Asistan bir n8n **AI Agent** node'udur ve üç aracı vardır:
+The assistant is an n8n **AI Agent** node with three tools:
 
-| Araç | Ne yapar |
+| Tool | What it does |
 |---|---|
-| `fatura_toplami` | Firma ve duruma göre fatura adedi ve toplam tutar |
-| `fatura_listesi` | Faturaları tek tek listeler (numara, tarih, tutar, durum, onay nedeni) |
-| `dokuman_sor` | Soruyu RAG servisine iletir: sözleşmeler, ödeme ve onay politikası |
+| `fatura_toplami` | Number of invoices and total amount per supplier and status |
+| `fatura_listesi` | Lists invoices one by one (number, date, amount, status, reason) |
+| `dokuman_sor` | Sends the question to the RAG service: contracts, payment and approval policy |
 
-Veritabanı araçları **sabit, parametreli SQL** çalıştırır. Model yalnızca firma,
-tarih aralığı ve durum filtrelerini doldurur, SQL yazamaz; veri değiştiremez ve
-uydurma bir sorgu çalıştıramaz. Sohbet geçmişi Postgres'te
-(`asistan_sohbetleri`) tutulur; takip soruları ("bu tutar için kim onaylar?")
-önceki cevabı bilir.
+The database tools run **fixed, parameterised SQL**. The model only fills in
+the supplier, date range and status filters. It cannot write SQL, change data,
+or run a query of its own. The conversation is kept in Postgres
+(`asistan_sohbetleri`), so follow-up questions ("who has to approve that
+one?") know the previous answer.
 
-Örnek sorular (test edildi, CPU'da 11–70 sn):
+Example questions (tested; 11–70 seconds on a laptop CPU):
 
-- "ABC Gıda'dan onaylanmış faturaların toplam tutarı ne kadar?"
-- "Onay bekleyen faturalar hangileri ve neden bekliyorlar?"
-- "ABC Gıda ile anlaşmamızda ödeme vadesi ve erken ödeme indirimi nedir?"
-- "Geçen ay Migros'a ne kadar ödedik?" (kayıt yoksa bulunamadığını söyler)
-- "ABC Gıda sözleşmesinde ayçiçek yağının birim fiyatı ne kadar?" (tablodan: 1.900 TL)
-- "5.353 TL'lik bir faturayı kim onaylar?" (politikadaki onay yetkileri tablosundan)
+- "How much did we approve for ABC Gıda in November?"
+- "Which invoices are still waiting for approval, and why?"
+- "What are the payment terms in our contract with ABC Gıda? Is there an early payment discount?"
+- "How much did we pay Migros last month?" (with no records, it says none were found)
+- "What is the unit price of sunflower oil in the ABC Gıda contract?" (from a table: 1,900 TL)
+- "Who has to approve a 5,353 TL invoice?" (from the approval-authority table in the policy)
 
-Şirket belgeleri `ornekler/belgeler/` klasöründen kurulumda bir kez yüklenir.
-Müşterinin belgelerini eklemek için dosyayı bu klasöre koyup `kurulum.ps1`'i
-tekrar çalıştırın (PDF, Word, HTML, Markdown, metin).
+Company documents are loaded once during setup from `ornekler/belgeler/`. To
+add a client's documents, put the files in that folder and run `kurulum.ps1`
+again (PDF, Word, HTML, Markdown, plain text).
 
-**Tablolar:** Markdown, Word ve HTML tabloları aranabilir. PDF tabloları için
-`.env`'e `RAG_TABLE_STRUCTURE=true` yazın (Docling TableFormer, ilk kullanımda
-yaklaşık 360 MB indirir, yükleme yavaşlar) ve belgeleri yeniden yükleyin.
-Müşteri belgeleri çoğunlukla PDF olduğu için kurulumda bunu açmayı düşünün.
+**Tables:** Markdown, Word and HTML tables are searchable. For PDF tables, set
+`RAG_TABLE_STRUCTURE=true` in `.env` (Docling's TableFormer; downloads about
+360 MB on first use and slows down indexing) and load the documents again.
+Client documents are usually PDFs, so consider turning this on.
 
-### Hız
+### Speed
 
-Asistan CPU'da `qwen3.5:4b` ile çalışır. Ollama varsayılan olarak her çekirdeğe
-bir thread açar; performans ve verimlilik çekirdeklerini karıştıran işlemcilerde
-(bu makinede Intel Core Ultra 5 225H) üretim **0,35 token/sn**'ye düştü ve bir
-soru 7 dakika sürdü. 8 thread ile **16 token/sn**'ye çıktı ve aynı soru 18 saniyeye
-indi. Kurulum bu yüzden `qwen3.5-asistan` adında, thread sayısı ayarlı bir model
-takma adı oluşturur; asistan ve RAG bunu kullanır. Başka bir makinede
-`.env`'deki `OLLAMA_NUM_THREAD` değerini (genelde performans çekirdeği sayısı ile
-toplam çekirdek sayısı arası) deneyip kurulumu tekrar çalıştırın.
+The assistant runs `qwen3.5:4b` on the CPU. By default Ollama starts one
+thread per core. On CPUs that mix performance and efficiency cores (here an
+Intel Core Ultra 5 225H), generation dropped to **0.35 tokens/s** and one
+answer took 7 minutes. With 8 threads it ran at **16 tokens/s** and the same
+answer took 18 seconds. Setup therefore creates a thread-tuned model alias,
+`qwen3.5-asistan`, used by both the assistant and RAG, and applies the same
+setting to the extractor's vision model. On another machine, try different
+values of `OLLAMA_NUM_THREAD` in `.env` (usually between the number of
+performance cores and the total number of cores) and run setup again.
 
-Konteyneri `cpuset` ile çekirdeklere sabitlemek işe yaramadı (0,2 token/sn):
-sanal çekirdek numaraları yavaş çekirdeklere denk gelebiliyor.
+Pinning the container to cores with `cpuset` did not help (0.2 tokens/s): the
+virtual core numbers can map to the slow cores.
 
-### OpenAI ile çalıştırmak
+### Using OpenAI
 
-Daha hızlı ve çok adımlı sorularda daha isabetli cevap için: n8n'de asistan
-workflow'unda **Model** node'unu silip yerine *OpenAI Chat Model* ekleyin ve
-OpenAI kimlik bilgisi tanımlayın. RAG'in de OpenAI kullanması için `.env`'e
-`OPENAI_API_KEY` ve `RAG_LLM_PROVIDER=openai` yazıp `docker compose up -d` çalıştırın.
-Belgeler müşterinin sunucusundan çıkmamalıysa yerel modelde kalın.
+For faster answers, and better ones on multi-part questions: in the assistant
+workflow in n8n, replace the **Model** node with an *OpenAI Chat Model* node
+and add an OpenAI credential. To have RAG use OpenAI as well, set
+`OPENAI_API_KEY` and `RAG_LLM_PROVIDER=openai` in `.env` and run
+`docker compose up -d`. If documents must not leave the client's server, stay
+with the local models.
 
-## Müşteriye göre ayarlar
+## Per-client settings
 
-`01 Fatura işleme` içindeki **Hazırla** node'unun başında:
+At the top of the *Hazırla* node in `01 Fatura işleme` (invoice processing):
 
-- `oto_onay_limiti`: bu tutarın üstündeki faturalar her zaman onaya düşer
-- `telegram_chat_id`: onay mesajlarının gideceği sohbet; kurulum `.env`'deki
-  `TELEGRAM_CHAT_ID` ile doldurur
-- `profil`, `belge_turu`: extractor'a iletilir
+- `oto_onay_limiti`: invoices above this amount always need approval
+- `telegram_chat_id`: the chat that receives approval messages; setup fills it
+  from `TELEGRAM_CHAT_ID` in `.env`
+- `profil`, `belge_turu`: passed to the extractor (reading mode, document type)
 
-## Telegram, Gmail ve Google Sheets'i açmak
+## Connecting Telegram, Gmail and Google Sheets
 
-Bu node'lar kapalı gelir; kapalıyken akış onları atlayıp devam eder.
-`kurulum.ps1` her node'u, ihtiyaç duyduğu her şey hazır olunca kendisi açar
-(`scripts/render-workflows.js`). Çıktısında her node için `açık`/`kapalı` yazar.
-Ayarlar `.env`'de ve n8n'deki kimlik bilgilerinde durduğu için kurulumu tekrar
-çalıştırmak bağlantıları bozmaz.
+These nodes ship disabled; while disabled, the flow skips them and carries on.
+`kurulum.ps1` enables each node as soon as everything it needs is in place
+(`scripts/render-workflows.js`), and prints `açık` (on) or `kapalı` (off) for
+each one. Because the settings live in `.env` and in n8n's credentials,
+running setup again does not break the connections.
 
-| Entegrasyon | Gerekenler |
+| Integration | Needs |
 |---|---|
-| Telegram onay ve hata mesajları | `.env`: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` |
-| Google Sheets'e yazma | n8n'de bir *Google Sheets OAuth2* kimlik bilgisi; `.env`: `GOOGLE_SHEET_URL` |
-| Gmail'den fatura alma (02) | n8n'de bir *Gmail OAuth2* kimlik bilgisi |
+| Telegram approval and error messages | `.env`: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` |
+| Writing to Google Sheets | A *Google Sheets OAuth2* credential in n8n; `.env`: `GOOGLE_SHEET_URL` |
+| Receiving invoices from Gmail (workflow 02) | A *Gmail OAuth2* credential in n8n |
 
-Google kimlik bilgilerinin adı önemli değildir; kurulum onları türüne göre bulur.
-Adım adım kurulum (Google Cloud OAuth istemcisi, tablo başlıkları, bot ve sohbet
-kimliği): [demo/DEMO.md](demo/DEMO.md), bölüm 1.
+The names of the Google credentials don't matter; setup finds them by type.
+Step-by-step instructions (Google Cloud OAuth client, sheet headers, bot and
+chat ID): [demo/DEMO.md](demo/DEMO.md), section 1.
 
-Onay linkleri `PUBLIC_URL` adresini kullanır (varsayılan `localhost`): Telegram
-Desktop'ta aynı bilgisayarda açılır. Telefondan açmak için n8n dışarıdan
-erişilebilir olmalı (Cloudflare Tunnel veya ngrok adresi `PUBLIC_URL`'e).
-Asistanın Telegram'dan çalışması (`03` içindeki *Telegram mesajı* ve *Telegram'a
-yanıt*) da https adres ister; bu iki node elle açılır.
+The approval links use `PUBLIC_URL` (default `localhost`), so they open on the
+same computer, for example from Telegram Desktop. To open them on a phone, n8n
+must be reachable from the internet (put a Cloudflare Tunnel or ngrok address
+in `PUBLIC_URL`). Running the assistant over Telegram (the *Telegram mesajı*
+and *Telegram'a yanıt* nodes in `03`) also needs an HTTPS address; enable those
+two nodes by hand.
 
-## Workflow'ları düzenlemek
+## Editing the workflows
 
-`workflows/*.json` dosyaları `scripts/build_workflows.py` tarafından üretilir:
+The `workflows/*.json` files are generated by `scripts/build_workflows.py`:
 
 ```powershell
 python scripts/build_workflows.py
 ```
 
-Bu yol, kodu okunur halde tutmak ve sürüm kontrolüne koymak için var. n8n arayüzünde
-değişiklik yapıp onu kalıcı kılmak isterseniz workflow'u arayüzden export edip
-`workflows/` klasörüne yazın; o noktadan sonra betiği kullanmayın. Aynı workflow'un
-iki kaynağı olmasın.
+This keeps the code readable and under version control. If you change a
+workflow in the n8n editor and want to keep the change, export it from n8n
+into `workflows/` and stop using the script from then on. A workflow should
+not have two sources.
 
 ## Demo
 
-`demo/` klasöründe tanıtım videosu için her şey var: üç gerçekçi fatura PDF'i
-(`make_invoices.py` ile üretilir), sistemi her çekimden önce aynı temiz duruma
-getiren `demo-hazirla.ps1` ve hesap kurulumu ile sahne sahne çekim senaryosu
-([demo/DEMO.md](demo/DEMO.md), İngilizce).
+The `demo/` folder has everything for the demo video: three realistic invoice
+PDFs (generated by `make_invoices.py`), `demo-hazirla.ps1`, which puts the
+system into the same clean state before every take, and the account setup and
+shot-by-shot script ([demo/DEMO.md](demo/DEMO.md)).
 
-## Lisans
+## Licence
 
 [MIT](LICENSE)
 
-## Sonraki adımlar
+## Next steps
 
-- Telegram'a fotoğrafı atılan faturanın doğrudan işlenmesi
-- Linux sunucu kurulumu: `kurulum.sh`, HTTPS (Caddy), yedekleme
-- Demo videosu
+- Processing invoice photos sent to the Telegram bot
+- Linux server deployment: `kurulum.sh`, HTTPS (Caddy), backups
+- Demo video

@@ -5,7 +5,7 @@
 #   extractor  ../scanned-doc-extractor (fiş/fatura alan çıkarımı)
 #   ollama     extractor'ın gizli (yerel) modu için model sunucusu
 #
-# Kurulum: README.md, "Kurulum".
+# Kurulum: README.md, "Setup".
 
 services:
   postgres:
@@ -102,7 +102,7 @@ services:
 
   ollama:
     image: ollama/ollama
-    # Thread sayısı modelde ayarlı (kurulum.ps1, qwen3.5-asistan); README "Hız".
+    # Thread sayısı modelde ayarlı (kurulum.ps1, qwen3.5-asistan); README "Speed".
     volumes:
       - ollama:/root/.ollama
     restart: unless-stopped

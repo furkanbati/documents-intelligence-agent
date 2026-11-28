@@ -89,7 +89,7 @@ $credential = @(@{
     type = 'httpBasicAuth'
     data = @{ user = $chatUser; password = $envValues.ASISTAN_SIFRE }
 })
-# Telegram botu .env'den gelir (README, "Telegram"); yoksa bildirimler kapalı kalır.
+# Telegram botu .env'den gelir (README, "Connecting Telegram, Gmail and Google Sheets"); yoksa bildirimler kapalı kalır.
 if ($envValues.TELEGRAM_BOT_TOKEN) {
     $credential += @{
         id   = 'telegramBot00001'
@@ -123,7 +123,7 @@ foreach ($id in @('HataBildirim0099', 'FaturaIsleme0001', 'FaturaAsistani03') + 
 
 # Asistan modeli: qwen3.5:4b, bu makineye uygun thread sayısıyla. Ollama her
 # çekirdeğe bir thread açar; P/E çekirdekli CPU'larda bu üretimi 40 kat
-# yavaşlatabilir (README, "Hız"). Model yoksa önce indirilir (~3 GB, bir kez).
+# yavaşlatabilir (README, "Speed"). Model yoksa önce indirilir (~3 GB, bir kez).
 $threads = if ($envValues.OLLAMA_NUM_THREAD) { $envValues.OLLAMA_NUM_THREAD } else { '8' }
 Write-Host "Asistan modeli hazırlanıyor (qwen3.5-asistan, $threads thread)..."
 docker compose exec -T ollama sh -c "ollama show qwen3.5:4b >/dev/null 2>&1 || ollama pull qwen3.5:4b; ollama show nomic-embed-text >/dev/null 2>&1 || ollama pull nomic-embed-text; printf 'FROM qwen3.5:4b\nPARAMETER num_thread $threads\n' > /tmp/Modelfile && ollama create qwen3.5-asistan -f /tmp/Modelfile" | Out-Null
