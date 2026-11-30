@@ -239,6 +239,9 @@ Answers take 15–80 seconds on a laptop CPU. Cut the wait; don't speed it up.
 
 ## 4. Recording and editing
 
+**Step-by-step recording with the Windows screen recorder and Clipchamp:
+[RECORDING.md](RECORDING.md).**
+
 - **Record:** OBS Studio (free; *Display Capture*, 1080p, 30 fps) or the Windows
   Snipping Tool's *Record* mode for single windows.
 - **Voice:** record narration separately after the screen capture; it is much
