@@ -12,6 +12,7 @@
 //   otherwise the first of the same type. Google accounts are connected in the
 //   n8n editor and get random ids; this keeps them linked when setup runs again.
 // - Enables the integration nodes that ship disabled once everything they need exists.
+// - Keeps the Telegram Approve/Reject buttons only when PUBLIC_URL is https.
 // - Prints the optional workflows that can be published on the last line (READY=...).
 
 const fs = require('fs');
@@ -51,6 +52,9 @@ const ENABLE = {
 };
 // Workflows that are published only when their credential exists.
 const OPTIONAL = { GmailInvoices002: 'gmailOAuth2' };
+// Telegram only accepts buttons with a public address; on localhost the
+// approval links stay in the message text (the Approval message node).
+const BUTTONS = /^https:\/\//i.test((process.env.PUBLIC_URL || '').trim());
 
 function link(type, current) {
   const same = credentials.find((c) => c.id === current.id && c.type === type);
@@ -86,6 +90,13 @@ for (const file of fs.readdirSync(input).filter((f) => f.endsWith('.json'))) {
       const ok = Boolean(link(rule.credential, {}) && values[rule.value]);
       if (ok) delete node.disabled;
       report.push(`${workflow.name} / ${node.name}: ${ok ? 'on' : 'off'}`);
+    }
+    if (node.parameters && node.parameters.replyMarkup === 'inlineKeyboard') {
+      if (!BUTTONS) {
+        delete node.parameters.replyMarkup;
+        delete node.parameters.inlineKeyboard;
+      }
+      report.push(`${workflow.name} / ${node.name} buttons: ${BUTTONS ? 'on' : 'off (needs an https PUBLIC_URL)'}`);
     }
   }
 

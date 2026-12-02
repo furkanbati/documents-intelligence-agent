@@ -1,4 +1,5 @@
 .env
+backups/
 credentials/*.json
 !credentials/*.example.json
 __pycache__/

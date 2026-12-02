@@ -1,0 +1,64 @@
+# Server additions on top of docker-compose.yml (DEPLOY.md).
+#
+#   caddy   https://DOMAIN -> n8n, with an automatic Let's Encrypt certificate
+#
+# setup.sh puts COMPOSE_FILE=docker-compose.yml:docker-compose.server.yml in
+# .env, so plain `docker compose ...` commands on the server include this file.
+
+x-logging: &logging
+  # Container logs are rotated so they can't fill the disk.
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  caddy:
+    image: caddy:2.10.2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN is required in .env for the server setup}
+    volumes:
+      - ./server/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates; kept so they aren't requested again on every restart.
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - n8n
+    logging: *logging
+    restart: unless-stopped
+
+  n8n:
+    environment:
+      # Behind Caddy: the browser talks https to the domain.
+      N8N_SECURE_COOKIE: "true"
+      N8N_PROXY_HOPS: "1"
+      N8N_EDITOR_BASE_URL: ${PUBLIC_URL:?PUBLIC_URL is required in .env for the server setup}
+      # The admin account comes from .env (setup.sh), so the login page is never
+      # open for the first visitor to claim. It is applied on every start: change
+      # N8N_OWNER_PASSWORD in .env and run setup.sh again to change the password.
+      N8N_INSTANCE_OWNER_MANAGED_BY_ENV: "true"
+      N8N_INSTANCE_OWNER_EMAIL: ${N8N_OWNER_EMAIL:?N8N_OWNER_EMAIL is required in .env for the server setup}
+      N8N_INSTANCE_OWNER_PASSWORD_HASH: ${N8N_OWNER_PASSWORD_HASH:?N8N_OWNER_PASSWORD_HASH is required in .env (setup.sh creates it)}
+      N8N_INSTANCE_OWNER_FIRST_NAME: Admin
+      N8N_INSTANCE_OWNER_LAST_NAME: ""
+    logging: *logging
+
+  postgres:
+    logging: *logging
+
+  extractor:
+    logging: *logging
+
+  rag:
+    logging: *logging
+
+  ollama:
+    logging: *logging
+
+volumes:
+  caddy_data:
+  caddy_config:

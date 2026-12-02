@@ -168,7 +168,12 @@ General rules:
    approval … Supplier not registered (tax ID 4567890123)* arrives.
 4. Hold still for 4 seconds so the message can be read.
 5. **Approve:** Telegram shows the links as plain text, because they point to
-   `localhost`. Select the whole **Approve** URL (from `http://` to
+   `localhost`. **This is Telegram's rule:** it only allows https addresses in
+   message buttons, and Telegram Desktop doesn't make `localhost` links
+   clickable. With an external https link in `PUBLIC_URL` (a server or a
+   Cloudflare Tunnel / ngrok address, see [DEMO.md](DEMO.md) 1.5) you get real
+   **✅ Approve** and **❌ Reject** buttons and just click one. On localhost,
+   select the whole **Approve** URL (from `http://` to
    `decision=approve`), copy it, paste it into a new browser tab and press
    Enter. The page says **Invoice #8 approved ✅**. Hold for 2 seconds.
    *(In editing you'll cut the copy-paste and show only the message and the

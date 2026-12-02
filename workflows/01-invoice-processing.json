@@ -205,7 +205,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const T = __MESSAGES__;\nconst t = (key, values = {}) => (T[key] ?? key).replace(/\\{(\\w+)\\}/g, (_, name) => values[name] ?? '');\nconst money = v => `${Number(v).toLocaleString(T.locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL`;\nconst b = $json;\nconst links = $('Decide').item.json.links;\nconst text = [\n  t('approval_title', { id: b.id }),\n  `${t('label_supplier')}: ${b.supplier ?? '-'}`,\n  `${t('label_invoice_no')}: ${b.invoice_number ?? '-'}`,\n  `${t('label_date')}: ${b.invoice_date ? String(b.invoice_date).slice(0, 10) : '-'}`,\n  `${t('label_total')}: ${b.total == null ? '-' : money(b.total)}`,\n  '',\n  t('approval_why'),\n  ...b.reasons.map(r => `• ${r}`),\n  '',\n  `${t('approval_approve')}: ${links.approve}`,\n  `${t('approval_reject')}: ${links.reject}`,\n].join('\\n');\n\nreturn { json: { ...b, chat_id: $('Prepare').item.json.settings.telegram_chat_id, text } };\n",
+        "jsCode": "const T = __MESSAGES__;\nconst t = (key, values = {}) => (T[key] ?? key).replace(/\\{(\\w+)\\}/g, (_, name) => values[name] ?? '');\nconst money = v => `${Number(v).toLocaleString(T.locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} TL`;\nconst b = $json;\nconst links = $('Decide').item.json.links;\n// With an https address (a server, PUBLIC_URL in .env) Telegram shows Approve and\n// Reject as buttons under the message. Telegram refuses localhost addresses in\n// buttons, so on a local install the links are written into the text instead.\nconst buttons = links.approve.startsWith('https://');\nconst text = [\n  t('approval_title', { id: b.id }),\n  `${t('label_supplier')}: ${b.supplier ?? '-'}`,\n  `${t('label_invoice_no')}: ${b.invoice_number ?? '-'}`,\n  `${t('label_date')}: ${b.invoice_date ? String(b.invoice_date).slice(0, 10) : '-'}`,\n  `${t('label_total')}: ${b.total == null ? '-' : money(b.total)}`,\n  '',\n  t('approval_why'),\n  ...b.reasons.map(r => `• ${r}`),\n  ...(buttons ? [] : [\n    '',\n    `${t('approval_approve')}: ${links.approve}`,\n    `${t('approval_reject')}: ${links.reject}`,\n  ]),\n].join('\\n');\n\nreturn { json: {\n  ...b,\n  chat_id: $('Prepare').item.json.settings.telegram_chat_id,\n  text,\n  approve_url: links.approve,\n  reject_url: links.reject,\n} };\n",
         "mode": "runOnceForEachItem"
       },
       "name": "Approval message",
@@ -221,6 +221,29 @@
       "parameters": {
         "chatId": "={{ $json.chat_id }}",
         "text": "={{ $json.text }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "__T_approval_approve__",
+                    "additionalFields": {
+                      "url": "={{ $json.approve_url }}"
+                    }
+                  },
+                  {
+                    "text": "__T_approval_reject__",
+                    "additionalFields": {
+                      "url": "={{ $json.reject_url }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
         "additionalFields": {
           "appendAttribution": false,
           "disable_web_page_preview": true
@@ -241,7 +264,7 @@
         }
       },
       "disabled": true,
-      "notes": "setup.ps1 enables it when TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are in .env."
+      "notes": "Setup enables it when TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are in .env."
     },
     {
       "parameters": {

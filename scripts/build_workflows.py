@@ -240,6 +240,10 @@ INSERT_PARAMS = ("={{ [$json.source, $json.file_name, $json.supplier, $json.tax_
 APPROVAL_MESSAGE = I18N_JS + r"""
 const b = $json;
 const links = $('Decide').item.json.links;
+// With an https address (a server, PUBLIC_URL in .env) Telegram shows Approve and
+// Reject as buttons under the message. Telegram refuses localhost addresses in
+// buttons, so on a local install the links are written into the text instead.
+const buttons = links.approve.startsWith('https://');
 const text = [
   t('approval_title', { id: b.id }),
   `${t('label_supplier')}: ${b.supplier ?? '-'}`,
@@ -249,12 +253,20 @@ const text = [
   '',
   t('approval_why'),
   ...b.reasons.map(r => `• ${r}`),
-  '',
-  `${t('approval_approve')}: ${links.approve}`,
-  `${t('approval_reject')}: ${links.reject}`,
+  ...(buttons ? [] : [
+    '',
+    `${t('approval_approve')}: ${links.approve}`,
+    `${t('approval_reject')}: ${links.reject}`,
+  ]),
 ].join('\n');
 
-return { json: { ...b, chat_id: $('Prepare').item.json.settings.telegram_chat_id, text } };
+return { json: {
+  ...b,
+  chat_id: $('Prepare').item.json.settings.telegram_chat_id,
+  text,
+  approve_url: links.approve,
+  reject_url: links.reject,
+} };
 """
 
 READ_DECISION = r"""
@@ -334,9 +346,18 @@ SELECT
         code("Approval message", (1980, 180), APPROVAL_MESSAGE),
         node("Send to Telegram", "n8n-nodes-base.telegram", 1.2, (2200, 180), {
             "chatId": "={{ $json.chat_id }}", "text": "={{ $json.text }}",
+            # Approve / Reject buttons. Setup removes them when PUBLIC_URL is not
+            # https (scripts/render-workflows.js); the links are then in the text.
+            "replyMarkup": "inlineKeyboard",
+            "inlineKeyboard": {"rows": [{"row": {"buttons": [
+                {"text": "__T_approval_approve__",
+                 "additionalFields": {"url": "={{ $json.approve_url }}"}},
+                {"text": "__T_approval_reject__",
+                 "additionalFields": {"url": "={{ $json.reject_url }}"}},
+            ]}}]},
             "additionalFields": {"appendAttribution": False, "disable_web_page_preview": True}},
             credentials=TG, disabled=True,
-            notes="setup.ps1 enables it when TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are in .env."),
+            notes="Setup enables it when TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID are in .env."),
         node("Wait for decision", "n8n-nodes-base.wait", 1.1, (2420, 180), {
             "resume": "webhook", "httpMethod": "GET", "responseMode": "responseNode",
             "limitWaitTime": True, "limitType": "afterTimeInterval",

@@ -1,0 +1,19 @@
+# HTTPS in front of n8n. Caddy gets and renews a free Let's Encrypt certificate
+# for DOMAIN on its own; ports 80 and 443 must be reachable from the internet and
+# the domain's DNS record must point at this server (DEPLOY.md).
+#
+# Only n8n is behind it: the editor, the webhooks, the approval links and the
+# assistant chat. Postgres, the extractor, RAG and Ollama stay inside Docker.
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	reverse_proxy n8n:5678
+}

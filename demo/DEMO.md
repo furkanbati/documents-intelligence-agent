@@ -78,10 +78,25 @@ better on video. Copy the spreadsheet's URL.
 3. Open `https://api.telegram.org/bot<TOKEN>/getUpdates` in a browser and copy
    the number after `"chat":{"id":`.
 
-Install **Telegram Desktop** and record it. The approve/reject links point to
-`localhost`, so they open on this PC. To tap them on a phone, n8n has to be
-reachable from the internet (a Cloudflare Tunnel or ngrok address in
-`PUBLIC_URL`); not needed for the video.
+Install **Telegram Desktop** and record it.
+
+> **Approve and Reject are buttons only with an external https address.**
+> This is a Telegram limitation, not a bug in the workflow: Telegram refuses
+> `localhost` (and plain `http`) addresses in message buttons, and Telegram
+> Desktop doesn't make `localhost` links clickable in the text either.
+>
+> - **On this PC** (`PUBLIC_URL` empty or `http://localhost:5678`): the message
+>   ends with the Approve and Reject links as **plain text**. Select the whole
+>   Approve URL (from `http://` to `decision=approve`), copy it, paste it into
+>   the browser and press Enter.
+> - **With an external link** (an `https://` address in `PUBLIC_URL`: a server,
+>   see [DEPLOY.md](../DEPLOY.md), or a Cloudflare Tunnel or ngrok address):
+>   the message gets real **✅ Approve** and **❌ Reject** buttons that you can
+>   click or tap, on the PC and on a phone. Run `setup.ps1` again after
+>   changing `PUBLIC_URL`.
+>
+> For the video, copy-paste is fine: cut it in editing and go straight from the
+> message to the *approved ✅* page.
 
 ### 1.6 Put it together
 
@@ -105,8 +120,9 @@ line says `off`, the credential or the `.env` value for it is missing.
 
 **Test once before recording:** run `demo\reset-demo.ps1`, email
 `demo\invoices\2-deniz-ambalaj-needs-approval.pdf` to the demo inbox, and wait
-1–2 minutes. A Telegram message should arrive; tap *Approve* and check that a
-row appears in the sheet.
+1–2 minutes. A Telegram message should arrive; open its Approve link (copy it
+into the browser on localhost, see 1.5) and check that a row appears in the
+sheet.
 
 ---
 
@@ -183,7 +199,10 @@ Cut to the sheet: the row appears (4,200 TL, `auto_approved`).
 
 **Screen:** send `2-deniz-ambalaj-needs-approval.pdf`. Cut to Telegram Desktop:
 the message *Invoice #8 needs approval … Supplier not registered (tax ID
-4567890123)* arrives. Zoom in on it. Click **✅ Approve**; the browser shows
+4567890123)* arrives. Zoom in on it. Approve it: with an external https
+`PUBLIC_URL`, click the **✅ Approve** button; on localhost, copy the Approve
+link from the message into the browser (Telegram doesn't allow localhost
+buttons, see 1.5) and cut the copy-paste in editing. The browser shows
 *Invoice #8 approved ✅*. Cut to the sheet: the second row appears (`approved`).
 
 > "Now an invoice from a supplier we've never worked with. The amount is fine,
@@ -263,5 +282,6 @@ Answers take 15–80 seconds on a laptop CPU. Cut the wait; don't speed it up.
 | Email not picked up | Is *02 Gmail attachments → invoice processing* published? The email must be **unread** and have the PDF **attached**. Gmail is checked once a minute. |
 | No row in the sheet | Tab name and header row match `LANGUAGE` (section 1.4)? *Write to Google Sheets* `on`? |
 | Messages in the wrong language | `LANGUAGE` in `.env`, then run `setup.ps1` again. |
+| No Approve/Reject buttons, links can't be clicked | Expected on localhost: Telegram only allows https addresses in buttons. Copy the link into the browser, or set an external https `PUBLIC_URL` and run `setup.ps1` again (section 1.5). |
 | Approve link says the execution is finished | You ran `reset-demo.ps1` after the message arrived; it cancels open approvals. Send the invoice again. |
 | Errors in general | n8n → *Executions* shows the failing node; the `invoicing.errors` table has every error. |

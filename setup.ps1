@@ -110,6 +110,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not import the credentials' }
 docker compose exec -T n8n sh -c 'n8n export:credentials --all --output=/tmp/credentials.json >/dev/null 2>&1'
 # LANGUAGE sets the language of everything people read (i18n/messages.json).
 $render = docker compose exec -T -e "TELEGRAM_CHAT_ID=$($envValues.TELEGRAM_CHAT_ID)" `
+    -e "PUBLIC_URL=$($envValues.PUBLIC_URL)" `
     -e "GOOGLE_SHEET_URL=$($envValues.GOOGLE_SHEET_URL)" `
     -e "LANGUAGE=$($envValues.LANGUAGE)" -e "DOCUMENTS_LANGUAGE=$($envValues.DOCUMENTS_LANGUAGE)" n8n `
     sh -c 'rm -rf /tmp/workflows && node /import/scripts/render-workflows.js /import/workflows /tmp/workflows /tmp/credentials.json /import/i18n/messages.json; status=$?; rm -f /tmp/credentials.json; exit $status'

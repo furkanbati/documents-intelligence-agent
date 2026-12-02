@@ -97,6 +97,20 @@ The setup script:
 Then open http://localhost:5678 and create the n8n admin account. Running the
 script again is safe; it reloads the workflows from the files.
 
+### On a Linux server
+
+`setup.sh` does the same on Linux and, given a domain, sets up a server: HTTPS
+(Caddy), Approve/Reject buttons in Telegram, the n8n admin account, a firewall
+and nightly backups. Step by step, from choosing a server to handing it over:
+**[DEPLOY.md](DEPLOY.md)**.
+
+```bash
+sudo DOMAIN=invoices.example.com ./setup.sh
+```
+
+Without a domain (`./setup.sh --local`) it runs like the Windows setup, at
+http://localhost:5678.
+
 ## Languages
 
 `LANGUAGE` in `.env` (`en` or `tr`, default `en`) sets the language of
@@ -135,9 +149,9 @@ Every system that sends invoices (the Gmail workflow, an ERP, a form) uses the
 same key. To change the key or the password, edit the value in `.env` and run
 `setup.ps1` again.
 
-The ports are only open on this machine (`127.0.0.1`). On a server, put a
-reverse proxy with HTTPS (for example Caddy) in front; these protections are
-not enough without an encrypted connection.
+The ports are only open on this machine (`127.0.0.1`). On a server these
+protections need an encrypted connection: `setup.sh` puts Caddy with HTTPS in
+front (DEPLOY.md, "Security").
 
 > **Note for Turkish Windows:** PowerShell's `-match` operator is
 > case-insensitive and follows the system culture, where `I` pairs with the
@@ -277,9 +291,10 @@ instructions (Google Cloud OAuth client, sheet headers, bot and chat ID):
 [demo/DEMO.md](demo/DEMO.md), section 1.
 
 The approval links use `PUBLIC_URL` (default `localhost`), so they open on the
-same computer, for example from Telegram Desktop. To open them on a phone, n8n
-must be reachable from the internet (put a Cloudflare Tunnel or ngrok address
-in `PUBLIC_URL`). Running the assistant over Telegram (the *Telegram message*
+same computer, for example from Telegram Desktop. Telegram doesn't make
+`localhost` addresses clickable, so copy them into the browser. With an https
+`PUBLIC_URL` (a server, DEPLOY.md; or a Cloudflare Tunnel or ngrok address) the
+message gets **Approve** and **Reject** buttons that work on a phone. Running the assistant over Telegram (the *Telegram message*
 and *Reply on Telegram* nodes in `03`) also needs an HTTPS address; enable
 those two nodes by hand.
 
@@ -313,4 +328,4 @@ https://youtu.be/0yZEO-KfBOU
 ## Next steps
 
 - Processing invoice photos sent to the Telegram bot
-- Linux server deployment: `setup.sh`, HTTPS (Caddy), backups
+- Pre-built Docker images for the extractor and RAG, so a server needs one repository
