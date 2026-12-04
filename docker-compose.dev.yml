@@ -1,0 +1,17 @@
+# Builds the extractor and RAG from source instead of pulling the published
+# images, for changing those services. The two repositories must sit next to
+# this one (../scanned-doc-extractor, ../enterprise-rag-assistant).
+#
+#   Windows:  COMPOSE_FILE=docker-compose.yml;docker-compose.dev.yml   in .env
+#   Linux:    COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml   in .env
+#
+# then run setup again. Remove the line to go back to the published images.
+
+services:
+  extractor:
+    build: ../scanned-doc-extractor
+    pull_policy: build
+
+  rag:
+    build: ../enterprise-rag-assistant
+    pull_policy: build

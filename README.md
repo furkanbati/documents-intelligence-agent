@@ -57,19 +57,11 @@ Every error goes to the `99 Error report` workflow, is written to the
 
 ## Setup
 
-Requirements: Docker Desktop and git. The extractor and RAG services are built
-from source, so the three repositories must sit side by side in one folder:
+Requirements: Docker Desktop and git. The extractor and RAG services come as
+ready-built images from ghcr.io, so this repository is the only one needed:
 
 ```powershell
 git clone https://github.com/furkanbati/documents-intelligence-agent.git
-```
-
-```powershell
-git clone https://github.com/furkanbati/scanned-doc-extractor.git
-```
-
-```powershell
-git clone https://github.com/furkanbati/enterprise-rag-assistant.git
 ```
 
 ```powershell
@@ -80,15 +72,16 @@ cd documents-intelligence-agent
 powershell -ExecutionPolicy Bypass -File .\setup.ps1
 ```
 
-The first run builds the images and downloads the models (the assistant model
-is about 3 GB), so it can take well over a few minutes.
+The first run downloads the images and the models (the assistant model is
+about 3 GB), so it can take well over a few minutes.
 
 The setup script:
 
 1. Creates `.env` if it is missing, and generates any empty secret (database
    password, encryption key, invoice API key, assistant password). It never
    changes values that are already set.
-2. Starts the services with `docker compose up -d --build`.
+2. Downloads the extractor and RAG images and starts the services
+   (`docker compose pull`, `docker compose up -d`).
 3. Imports the credentials and the workflows into n8n, filled in for this
    installation: language, Telegram chat, Google Sheet, connected accounts.
 4. Publishes the invoice, assistant and error workflows.
@@ -313,6 +306,28 @@ workflow in the n8n editor and want to keep the change, export it from n8n
 into `workflows/` and stop using the script from then on. A workflow should
 not have two sources.
 
+## Editing the services
+
+The extractor and RAG run from images that their own repositories publish to
+ghcr.io on every version tag. `docker-compose.yml` pins the versions; to move
+to a new one, set `EXTRACTOR_VERSION` or `RAG_VERSION` in `.env` (`main` is
+the newest build) and run setup again.
+
+To change those services and try them here, clone them next to this
+repository and build them from source:
+
+```powershell
+git clone https://github.com/furkanbati/scanned-doc-extractor.git ..\scanned-doc-extractor
+```
+
+```powershell
+git clone https://github.com/furkanbati/enterprise-rag-assistant.git ..\enterprise-rag-assistant
+```
+
+Then add `COMPOSE_FILE=docker-compose.yml;docker-compose.dev.yml` to `.env`
+(on Linux with `:` in place of `;`) and run setup again. Remove the line to go
+back to the published images.
+
 ## Demo
 
 The `demo/` folder has everything for the demo video: three realistic invoice
@@ -328,4 +343,3 @@ https://youtu.be/0yZEO-KfBOU
 ## Next steps
 
 - Processing invoice photos sent to the Telegram bot
-- Pre-built Docker images for the extractor and RAG, so a server needs one repository

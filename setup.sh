@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # Setup for Linux: a server with a domain (HTTPS), or a Linux PC (localhost).
 # Does what setup.ps1 does on Windows, and on a server also: installs Docker,
-# downloads the two service repositories, puts Caddy (HTTPS) in front of n8n,
-# creates the n8n admin account, opens the firewall for SSH and web only, and
-# schedules a nightly backup. Safe to run again; that is also how updates are
-# installed (git pull, then ./setup.sh). Step by step: DEPLOY.md.
+# puts Caddy (HTTPS) in front of n8n, creates the n8n admin account, opens the
+# firewall for SSH and web only, and schedules a nightly backup. The extractor
+# and RAG come as ready-built images, so only this repository is needed. Safe to
+# run again; that is also how updates are installed (git pull, then ./setup.sh).
+# Step by step: DEPLOY.md.
 #
 #   sudo ./setup.sh                                   asks for the domain
 #   sudo DOMAIN=invoices.example.com ./setup.sh       without asking
 #   ./setup.sh --local                                no domain: http://localhost:5678
 #
 # Optional environment variables: DOMAIN, ADMIN_EMAIL, SKIP_FIREWALL=1,
-# SKIP_BACKUP_SCHEDULE=1, REPO_BASE (where the service repositories are cloned from).
+# SKIP_BACKUP_SCHEDULE=1.
 
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
@@ -80,18 +81,7 @@ fi
 docker compose version >/dev/null 2>&1 || die "The Docker Compose plugin is missing (docker compose)."
 docker info >/dev/null 2>&1 || die "Can't reach Docker. Run with sudo, or add this user to the docker group."
 
-# --- 2. The two service repositories, next to this one -----------------------
-
-repo_base=${REPO_BASE:-https://github.com/furkanbati}
-for repo in scanned-doc-extractor enterprise-rag-assistant; do
-  if [[ ! -d ../$repo ]]; then
-    command -v git >/dev/null 2>&1 || die "git is missing: sudo apt-get install -y git"
-    say "Downloading $repo..."
-    git clone --depth 1 "$repo_base/$repo.git" "../$repo"
-  fi
-done
-
-# --- 3. .env -----------------------------------------------------------------
+# --- 2. .env -----------------------------------------------------------------
 
 if [[ ! -f .env ]]; then
   say "Creating .env (with random secrets)..."
@@ -122,8 +112,8 @@ if [[ -n $domain ]]; then
   env_set COMPOSE_FILE "docker-compose.yml:docker-compose.server.yml"
 else
   server=false
-  # A local install uses the base file only, even if .env was a server's.
-  if [[ -n $(env_get COMPOSE_FILE) ]]; then env_set COMPOSE_FILE "docker-compose.yml"; fi
+  # A local install leaves out the server file, even if .env was a server's.
+  if [[ $(env_get COMPOSE_FILE) == *docker-compose.server.yml* ]]; then env_set COMPOSE_FILE "docker-compose.yml"; fi
   if [[ $(env_get PUBLIC_URL) == https://* ]]; then env_set PUBLIC_URL "http://localhost:$(env_get N8N_PORT 5678)"; fi
 fi
 
@@ -167,7 +157,7 @@ if interactive && [[ -n $token && -z $(env_get TELEGRAM_CHAT_ID) ]]; then
   if [[ -n $chat ]]; then env_set TELEGRAM_CHAT_ID "$chat"; fi
 fi
 
-# --- 4. Server checks: DNS and firewall --------------------------------------
+# --- 3. Server checks: DNS and firewall --------------------------------------
 
 if $server; then
   ip=$(curl -fsS -4 -m 10 https://api.ipify.org 2>/dev/null || true)
@@ -191,9 +181,15 @@ if $server; then
   fi
 fi
 
-# --- 5. Services -------------------------------------------------------------
+# --- 4. Services -------------------------------------------------------------
 
-say "Starting the services (the first run builds the extractor and RAG images)..."
+say "Downloading the extractor and RAG images (the first run takes a while)..."
+# Pulled explicitly so a moving tag (EXTRACTOR_VERSION=main) is refreshed too; the
+# other images are pulled by "up" when missing. With docker-compose.dev.yml the
+# two are built from source instead (--ignore-buildable skips them here).
+docker compose pull --ignore-buildable extractor rag
+
+say "Starting the services..."
 docker compose up -d --build
 
 port=$(env_get N8N_PORT 5678)
@@ -205,7 +201,7 @@ for _ in $(seq 1 60); do
 done
 n8n_ready || die "n8n did not start within 2 minutes: docker compose logs n8n"
 
-# --- 6. Credentials and workflows (as in setup.ps1) --------------------------
+# --- 5. Credentials and workflows (as in setup.ps1) --------------------------
 
 say "Importing credentials and workflows..."
 # Written unencrypted for the import only; n8n encrypts them, then the file is removed.
@@ -250,7 +246,7 @@ for id in ErrorReport00099 InvoiceProcess01 InvoiceAssist003 $optional; do
   docker compose exec -T n8n n8n publish:workflow --id="$id" >/dev/null || die "Could not publish $id"
 done
 
-# --- 7. Local models (as in setup.ps1) ---------------------------------------
+# --- 6. Local models (as in setup.ps1) ---------------------------------------
 
 # A server's vCPUs are all alike, so every one is used; set OLLAMA_NUM_THREAD to
 # change it (README, "Speed").
@@ -263,7 +259,7 @@ say "Preparing the vision model (qwen3-vl:2b-instruct; ~2 GB the first time)..."
 docker compose exec -T ollama sh -c "ollama show qwen3-vl:2b-instruct >/dev/null 2>&1 || ollama pull qwen3-vl:2b-instruct; printf 'FROM qwen3-vl:2b-instruct\nPARAMETER num_thread $threads\n' > /tmp/Modelfile && ollama create qwen3-vl:2b-instruct -f /tmp/Modelfile" >/dev/null 2>&1 \
   || warn "Could not prepare the vision model; the extractor falls back to OCR and rules."
 
-# --- 8. Sample documents into RAG (as in setup.ps1) --------------------------
+# --- 7. Sample documents into RAG (as in setup.ps1) --------------------------
 
 network=$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' \
   "$(docker compose ps -q rag)")
@@ -277,7 +273,7 @@ for file in samples/documents/*; do
     || warn "Could not load $name: docker compose logs rag"
 done
 
-# --- 9. Nightly backup -------------------------------------------------------
+# --- 8. Nightly backup -------------------------------------------------------
 
 if $server && [[ -z ${SKIP_BACKUP_SCHEDULE:-} ]]; then
   if is_root && [[ -d /etc/cron.d ]]; then
