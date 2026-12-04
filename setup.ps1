@@ -47,7 +47,14 @@ $pgUser = if ($envValues.POSTGRES_USER) { $envValues.POSTGRES_USER } else { 'aut
 $pgDb = if ($envValues.POSTGRES_DB) { $envValues.POSTGRES_DB } else { 'automation' }
 $port = if ($envValues.N8N_PORT) { $envValues.N8N_PORT } else { '5678' }
 
-Write-Host 'Starting the services (the first run builds the extractor and RAG images)...'
+Write-Host 'Downloading the extractor and RAG images (the first run takes a while)...'
+# Pulled explicitly so a moving tag (EXTRACTOR_VERSION=main) is refreshed too; the
+# other images are pulled by "up" when missing. With docker-compose.dev.yml the
+# two are built from source instead (--ignore-buildable skips them here).
+docker compose pull --ignore-buildable extractor rag
+if ($LASTEXITCODE -ne 0) { throw 'docker compose pull failed' }
+
+Write-Host 'Starting the services...'
 docker compose up -d --build
 if ($LASTEXITCODE -ne 0) { throw 'docker compose up failed' }
 

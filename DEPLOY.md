@@ -90,12 +90,12 @@ sudo DOMAIN=invoices.client.com ADMIN_EMAIL=admin@client.com ./setup.sh
 
 It then:
 
-- installs Docker if it's missing, and downloads the extractor and RAG
-  repositories next to this one;
+- installs Docker if it's missing;
 - writes `.env` with random passwords and keys (readable by root only);
 - opens the firewall for SSH, HTTP and HTTPS only (`ufw`);
-- starts everything with HTTPS in front, imports and publishes the workflows,
-  downloads the models (about 5 GB) and loads the sample documents;
+- downloads the ready-built extractor and RAG images (nothing is built on
+  the server), starts everything with HTTPS in front, imports and publishes
+  the workflows, downloads the models (about 5 GB) and loads the sample documents;
 - schedules the nightly backup.
 
 The first run takes 15–30 minutes, mostly downloads. At the end it prints the
@@ -200,7 +200,7 @@ replaced with the client's (README, "The assistant").
 | Status | `docker compose ps` |
 | Logs | `docker compose logs -f n8n` (or `caddy`, `extractor`, `rag`) |
 | Restart | `docker compose restart` |
-| Update | `git pull` here and in `../scanned-doc-extractor` and `../enterprise-rag-assistant`, then `sudo ./setup.sh` |
+| Update | `git pull`, then `sudo ./setup.sh`. The extractor and RAG versions are pinned in `docker-compose.yml`; to move one ahead on its own, set `EXTRACTOR_VERSION` or `RAG_VERSION` in `.env` |
 | Back up now | `sudo ./server/backup.sh` |
 | Restore | `sudo ./server/restore.sh backups/automation-YYYYMMDD-HHMMSS.dump` |
 

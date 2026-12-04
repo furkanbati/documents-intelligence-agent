@@ -1,0 +1,83 @@
+name: CI
+
+# Quick checks that need no Docker images, models or secrets (under a minute):
+# the setup scripts parse, the Compose files resolve, the workflows match their
+# source, and every language has every text.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Shell scripts (shellcheck)
+        run: shellcheck --severity=warning setup.sh server/*.sh
+
+      - name: PowerShell scripts parse
+        shell: pwsh
+        run: |
+          $failed = $false
+          foreach ($file in Get-ChildItem -Recurse -Filter *.ps1) {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errors) | Out-Null
+            foreach ($e in $errors) {
+              Write-Host "::error file=$($file.FullName),line=$($e.Extent.StartLineNumber)::$($e.Message)"
+              $failed = $true
+            }
+          }
+          if ($failed) { exit 1 }
+
+      # Placeholder values only: config resolves the files, it starts nothing.
+      - name: Compose files resolve (base, dev, server)
+        env:
+          POSTGRES_PASSWORD: ci
+          N8N_ENCRYPTION_KEY: ci
+          DOMAIN: invoices.example.com
+          PUBLIC_URL: https://invoices.example.com
+          N8N_OWNER_EMAIL: admin@example.com
+          N8N_OWNER_PASSWORD_HASH: ci
+        run: |
+          docker compose -f docker-compose.yml config -q
+          docker compose -f docker-compose.yml -f docker-compose.dev.yml config -q
+          docker compose -f docker-compose.yml -f docker-compose.server.yml config -q
+
+      # workflows/*.json are generated; an edit made only in the JSON would be
+      # lost the next time the script runs (README, "Editing the workflows").
+      - name: Workflows match scripts/build_workflows.py
+        run: |
+          python scripts/build_workflows.py
+          git diff --exit-code -- workflows/ \
+            || { echo "::error::workflows/ differs from scripts/build_workflows.py: run it and commit the result"; exit 1; }
+
+      - name: Every language has every text (i18n/messages.json)
+        shell: python
+        run: |
+          import json, sys
+          messages = json.load(open("i18n/messages.json", encoding="utf-8"))
+          keys = {lang: set(texts) for lang, texts in messages.items()}
+          everything = set().union(*keys.values())
+          failed = False
+          for lang, have in keys.items():
+              missing = sorted(everything - have)
+              if missing:
+                  print(f"::error file=i18n/messages.json::{lang} is missing: {', '.join(missing)}")
+                  failed = True
+          sys.exit(1 if failed else 0)

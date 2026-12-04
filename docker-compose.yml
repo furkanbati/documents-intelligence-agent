@@ -2,9 +2,13 @@
 #
 #   n8n        http://localhost:5678   flows, triggers, approvals
 #   postgres   n8n's own data + invoice records in the "invoicing" schema
-#   extractor  ../scanned-doc-extractor (reads fields from invoices and receipts)
-#   rag        ../enterprise-rag-assistant (answers from company documents)
+#   extractor  scanned-doc-extractor (reads fields from invoices and receipts)
+#   rag        enterprise-rag-assistant (answers from company documents)
 #   ollama     local models for the assistant, RAG and the extractor's private mode
+#
+# The extractor and RAG are ready-built images from ghcr.io, pinned to a version
+# (EXTRACTOR_VERSION, RAG_VERSION in .env). To build them from source instead,
+# add docker-compose.dev.yml (README, "Editing the services").
 #
 # Setup: README.md, "Setup".
 
@@ -60,7 +64,7 @@ services:
     restart: unless-stopped
 
   extractor:
-    build: ../scanned-doc-extractor
+    image: ghcr.io/furkanbati/scanned-doc-extractor:${EXTRACTOR_VERSION:-1.0.0}
     env_file:
       - path: .env
         required: false
@@ -77,7 +81,7 @@ services:
   # Answers from documents such as contracts and policies, with sources.
   # The assistant workflow asks it through its "ask_documents" tool.
   rag:
-    build: ../enterprise-rag-assistant
+    image: ghcr.io/furkanbati/enterprise-rag-assistant:${RAG_VERSION:-1.1.0}
     command: ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       LLM_PROVIDER: ${RAG_LLM_PROVIDER:-ollama}
