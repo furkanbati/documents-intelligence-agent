@@ -6,7 +6,8 @@ Uydurma bir örnek belgedir. XYZ Market Ltd. Şti. muhasebe birimi için geçerl
 
 | Fatura toplamı (KDV dahil) | Onaylayan |
 |---|---|
-| 10.000 TL'ye kadar | Kayıtlı tedarikçiyse sistem otomatik onaylar |
+| 10.000 TL'ye kadar, kayıtlı tedarikçi | Sistem otomatik onaylar |
+| 10.000 TL'ye kadar, kayıtlı olmayan tedarikçi | Muhasebe müdürü (satın alma biriminin yazılı teyidiyle) |
 | 10.000 – 100.000 TL | Muhasebe müdürü |
 | 100.000 TL üstü | Muhasebe müdürü ve genel müdür birlikte |
 

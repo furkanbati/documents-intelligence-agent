@@ -3,3 +3,4 @@ backups/
 credentials/*.json
 !credentials/*.example.json
 __pycache__/
+.rag-documents
