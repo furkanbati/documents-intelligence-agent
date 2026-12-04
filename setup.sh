@@ -264,14 +264,55 @@ docker compose exec -T ollama sh -c "ollama show qwen3-vl:2b-instruct >/dev/null
 network=$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' \
   "$(docker compose ps -q rag)")
 indexed=$(docker compose exec -T n8n wget -qO- http://rag:8000/documents 2>/dev/null || true)
-for file in samples/documents/*; do
-  name=$(basename "$file")
-  [[ $indexed == *"$name"* ]] && continue
-  echo "Loading into RAG: $name (the first time can take a few minutes)"
-  docker run --rm --network "$network" -v "$here/samples/documents:/b:ro" curlimages/curl:8.11.1 \
-    -s -m 600 -F "file=@/b/$name" http://rag:8000/upload >/dev/null \
-    || warn "Could not load $name: docker compose logs rag"
+table_structure=$(env_get RAG_TABLE_STRUCTURE false)
+
+# .rag-documents remembers what was loaded (a fingerprint of each file and of
+# RAG_TABLE_STRUCTURE), so a document is loaded again when it changes, and
+# removed from RAG when its file is deleted. Unchanged ones are skipped.
+declare -A loaded=()
+if [[ -f .rag-documents ]]; then
+  while read -r fingerprint name; do
+    [[ -n $name ]] && loaded[$name]=$fingerprint
+  done < .rag-documents
+fi
+
+urlencode() {  # a URL path segment
+  local LC_ALL=C s=$1 out='' c i
+  for ((i = 0; i < ${#s}; i++)); do
+    c=${s:i:1}
+    case $c in
+      [a-zA-Z0-9.~_-]) out+=$c ;;
+      *) out+=$(printf '%%%02X' "'$c") ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
+for name in "${!loaded[@]}"; do
+  [[ -f samples/documents/$name ]] && continue
+  echo "Removing from RAG: $name (its file is gone)"
+  docker run --rm --network "$network" curlimages/curl:8.11.1 \
+    -s -m 60 -X DELETE "http://rag:8000/documents/$(urlencode "$name")" >/dev/null || true
+  unset "loaded[$name]"
 done
+
+for file in samples/documents/*; do
+  [[ -f $file ]] || continue
+  name=$(basename "$file")
+  fingerprint="$(sha256sum "$file" | cut -d' ' -f1)-table=$table_structure"
+  [[ $indexed == *"\"$name\""* && ${loaded[$name]:-} == "$fingerprint" ]] && continue
+  echo "Loading into RAG: $name (the first time can take a few minutes)"
+  if docker run --rm --network "$network" -v "$here/samples/documents:/b:ro" curlimages/curl:8.11.1 \
+       -s -m 600 --fail-with-body -F "file=@/b/$name" http://rag:8000/upload >/dev/null; then
+    loaded[$name]=$fingerprint
+  else
+    warn "Could not load $name: docker compose logs rag"
+  fi
+done
+
+for name in "${!loaded[@]}"; do
+  printf '%s %s\n' "${loaded[$name]}" "$name"
+done | sort -k2 > .rag-documents
 
 # --- 8. Nightly backup -------------------------------------------------------
 

@@ -219,15 +219,18 @@ Example questions (tested; 15–80 seconds on a laptop CPU):
 - "What is the unit price of sunflower oil in the ABC Gıda contract?" (from a table: 1,900 TL)
 - "Who has to approve a 5,353 TL invoice?" (from the approval-authority table in the policy: the system for a registered supplier, otherwise the accounting manager)
 
-Company documents are loaded once during setup from `samples/documents/` (the
-samples are Turkish). To add a client's documents, put the files in that folder
-and run `setup.ps1` again (PDF, Word, HTML, Markdown, plain text), and set
-`DOCUMENTS_LANGUAGE` to their language.
+Company documents are loaded during setup from `samples/documents/` (the
+samples are Turkish). To add, update or remove a client's documents, change
+the files in that folder and run `setup.ps1` again (PDF, Word, HTML, Markdown,
+plain text), and set `DOCUMENTS_LANGUAGE` to their language. Setup loads new
+and changed files, removes the ones whose file was deleted, and skips the rest;
+it remembers what it loaded in `.rag-documents`.
 
 **Tables:** Markdown, Word and HTML tables are searchable. For PDF tables, set
 `RAG_TABLE_STRUCTURE=true` in `.env` (Docling's TableFormer; downloads about
-360 MB on first use and slows down indexing) and load the documents again.
-Client documents are usually PDFs, so consider turning this on.
+360 MB on first use and slows down indexing) and run setup again; it loads the
+documents again with the new setting. Client documents are usually PDFs, so
+consider turning this on.
 
 ### Speed
 

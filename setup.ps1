@@ -146,17 +146,40 @@ Write-Host "Preparing the vision model (qwen3-vl:2b-instruct, $threads threads).
 docker compose exec -T ollama sh -c "ollama show qwen3-vl:2b-instruct >/dev/null 2>&1 || ollama pull qwen3-vl:2b-instruct; printf 'FROM qwen3-vl:2b-instruct\nPARAMETER num_thread $threads\n' > /tmp/Modelfile && ollama create qwen3-vl:2b-instruct -f /tmp/Modelfile" | Out-Null
 if ($LASTEXITCODE -ne 0) { Write-Warning 'Could not prepare the vision model; the extractor falls back to OCR and rules.' }
 
-# The sample documents are loaded into RAG once (for the assistant's ask_documents tool).
-# RAG is not exposed outside Docker; the upload runs from a curl container on the compose network.
+# The documents in samples/documents are loaded into RAG for the assistant's
+# ask_documents tool. .rag-documents remembers what was loaded (a fingerprint of
+# each file and of RAG_TABLE_STRUCTURE), so a document is loaded again when it
+# changes, and removed from RAG when its file is deleted. Unchanged ones are skipped.
+# RAG is not exposed outside Docker; the requests run from a curl container on the compose network.
 $network = "$((Split-Path -Leaf $PSScriptRoot).ToLower())_default"
 $indexed = docker compose exec -T n8n wget -qO- http://rag:8000/documents 2>$null
-foreach ($file in Get-ChildItem samples/documents -File) {
-    if ("$indexed" -clike "*$($file.Name)*") { continue }
+$tableStructure = if ($envValues.RAG_TABLE_STRUCTURE) { $envValues.RAG_TABLE_STRUCTURE } else { 'false' }
+$loadedFile = Join-Path $PSScriptRoot '.rag-documents'
+$loaded = @{}
+if (Test-Path $loadedFile) {
+    foreach ($line in Get-Content $loadedFile -Encoding UTF8) {
+        $parts = $line -split ' ', 2
+        if ($parts.Count -eq 2) { $loaded[$parts[1]] = $parts[0] }
+    }
+}
+$files = @(Get-ChildItem samples/documents -File)
+foreach ($name in @($loaded.Keys)) {
+    if ($files.Name -ccontains $name) { continue }
+    Write-Host "Removing from RAG: $name (its file is gone)"
+    docker run --rm --network $network curlimages/curl:8.11.1 `
+        -s -m 60 -X DELETE "http://rag:8000/documents/$([uri]::EscapeDataString($name))" | Out-Null
+    $loaded.Remove($name)
+}
+foreach ($file in $files) {
+    $fingerprint = "$((Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower())-table=$tableStructure"
+    if ("$indexed" -clike "*`"$($file.Name)`"*" -and $loaded[$file.Name] -ceq $fingerprint) { continue }
     Write-Host "Loading into RAG: $($file.Name) (the first time can take a few minutes)"
     docker run --rm --network $network -v "$($file.DirectoryName):/b:ro" curlimages/curl:8.11.1 `
-        -s -m 600 -F "file=@/b/$($file.Name)" http://rag:8000/upload | Out-Null
-    if ($LASTEXITCODE -ne 0) { Write-Warning "Could not load $($file.Name): docker compose logs rag" }
+        -s -m 600 --fail-with-body -F "file=@/b/$($file.Name)" http://rag:8000/upload | Out-Null
+    if ($LASTEXITCODE -eq 0) { $loaded[$file.Name] = $fingerprint }
+    else { Write-Warning "Could not load $($file.Name): docker compose logs rag" }
 }
+Write-Utf8 '.rag-documents' (($loaded.Keys | Sort-Object | ForEach-Object { "$($loaded[$_]) $_`n" }) -join '')
 
 # A running n8n picks up the published workflows within a few seconds; until
 # then the webhooks return 404.
