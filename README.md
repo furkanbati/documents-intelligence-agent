@@ -217,7 +217,7 @@ Example questions (tested; 15–80 seconds on a laptop CPU):
 - "What are the payment terms in our contract with ABC Gıda? Is there an early payment discount?"
 - "How much did we pay Migros last month?" (with no records, it says none were found)
 - "What is the unit price of sunflower oil in the ABC Gıda contract?" (from a table: 1,900 TL)
-- "Who has to approve a 5,353 TL invoice?" (from the approval-authority table in the policy)
+- "Who has to approve a 5,353 TL invoice?" (from the approval-authority table in the policy: the system for a registered supplier, otherwise the accounting manager)
 
 Company documents are loaded once during setup from `samples/documents/` (the
 samples are Turkish). To add a client's documents, put the files in that folder
